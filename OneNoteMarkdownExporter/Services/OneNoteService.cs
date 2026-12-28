@@ -160,52 +160,6 @@ namespace OneNoteMarkdownExporter.Services
             };
         }
 
-        /// <summary>
-        /// Forces OneNote to sync the specified object (notebook, section, or page) with its source.
-        /// This is required for cloud-synced notebooks before publishing.
-        /// </summary>
-        public void SyncHierarchy(string objectId)
-        {
-            try
-            {
-                _oneNoteApp.SyncHierarchy(objectId);
-            }
-            catch
-            {
-                // Sync may fail for local notebooks - that's OK
-            }
-        }
-
-        /// <summary>
-        /// Navigates to a page to ensure it's loaded in memory.
-        /// This can help with cloud-synced content.
-        /// </summary>
-        public void NavigateToPage(string pageId)
-        {
-            try
-            {
-                _oneNoteApp.NavigateTo(pageId, null, false);
-                // Give OneNote a moment to load the page
-                System.Threading.Thread.Sleep(500);
-            }
-            catch
-            {
-                // Navigation may fail - that's OK
-            }
-        }
-        
-        public void PublishPage(string pageId, string outputPath)
-        {
-            // Ensure the directory exists, otherwise OneNote returns 0x80042006 (hrFileDoesNotExist)
-            var directory = System.IO.Path.GetDirectoryName(outputPath);
-            if (!string.IsNullOrEmpty(directory) && !System.IO.Directory.Exists(directory))
-            {
-                System.IO.Directory.CreateDirectory(directory);
-            }
-
-            _oneNoteApp.Publish(pageId, outputPath, PublishFormat.pfHTML, "");
-        }
-
         public string GetPageContent(string pageId)
         {
             string xml;

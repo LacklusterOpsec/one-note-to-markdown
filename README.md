@@ -59,7 +59,7 @@ Double-click `OneNoteMarkdownExporter.exe` to launch the graphical interface.
 
 1. **Launch the app** - OneNote will open automatically if it's not running
 2. **Select your content** - Check the boxes next to notebooks, sections, or pages
-3. **Choose an output directory** - Defaults to `Downloads\OneNoteExport`
+3. **Choose an output directory** - Defaults to `OneNoteExport` inside your active Obsidian vault when one is detected, otherwise `Downloads\OneNoteExport`
 4. **Choose asset organization** - Defaults to one centralized assets folder
 5. **Choose an assets folder** - Available in centralized mode and defaults to `<output>\_assets`
 6. **Configure options**:
@@ -108,7 +108,7 @@ OneNoteMarkdownExporter.exe --help
 
 | Option | Description |
 |--------|-------------|
-| `--output`, `-o` `<path>` | Output directory (default: `Downloads\OneNoteExport`) |
+| `--output`, `-o` `<path>` | Output directory (default: `OneNoteExport` inside your active Obsidian vault when detected, otherwise `Downloads\OneNoteExport`) |
 | `--assets-folder <path>` | Folder for exported images/assets (default: `<output>\_assets`) |
 | `--asset-organization <mode>` | Asset organization mode: `centralized`, `notebook`, `section`, or `page` |
 | `--overwrite` | Overwrite existing files instead of creating numbered copies |

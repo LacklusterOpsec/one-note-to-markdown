@@ -31,13 +31,69 @@ public class ExportOptionsTests
     }
 
     [Fact]
-    public void GetDefaultOutputPath_ReturnsPathContainingDownloads()
+    public void GetDefaultOutputPath_ReturnsPathContainingDownloadsWhenNoObsidianVaultExists()
     {
-        // Act
-        var path = ExportOptions.GetDefaultOutputPath();
+        var appDataDirectory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var fallbackDownloads = Path.Combine(Path.GetTempPath(), "Downloads");
 
-        // Assert
-        path.Should().Contain("Downloads");
+        var path = ExportOptions.ResolveDefaultOutputPath(appDataDirectory, fallbackDownloads);
+
+        path.Should().Be(Path.Combine(fallbackDownloads, "OneNoteExport"));
+    }
+
+    [Fact]
+    public void GetDefaultOutputPath_WithObsidianVault_UsesOneNoteExportInsideVault()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var appDataDirectory = Path.Combine(tempRoot, "appdata");
+        var vaultPath = Path.Combine(tempRoot, "Obsidian Vault");
+        var fallbackDownloads = Path.Combine(tempRoot, "Downloads");
+        Directory.CreateDirectory(Path.Combine(appDataDirectory, "obsidian"));
+        Directory.CreateDirectory(vaultPath);
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(appDataDirectory, "obsidian", "obsidian.json"),
+                "{\"vaults\":{\"vault1\":{\"path\":\"" + vaultPath.Replace("\\", "\\\\") + "\",\"ts\":1,\"open\":true}}}");
+
+            var path = ExportOptions.ResolveDefaultOutputPath(appDataDirectory, fallbackDownloads);
+
+            path.Should().Be(Path.Combine(vaultPath, "OneNoteExport"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void GetDefaultOutputPath_WithClosedAndOpenVaults_PrefersOpenVault()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var appDataDirectory = Path.Combine(tempRoot, "appdata");
+        var openVault = Path.Combine(tempRoot, "Open Vault");
+        var newerClosedVault = Path.Combine(tempRoot, "Closed Vault");
+        Directory.CreateDirectory(Path.Combine(appDataDirectory, "obsidian"));
+        Directory.CreateDirectory(openVault);
+        Directory.CreateDirectory(newerClosedVault);
+
+        try
+        {
+            var escapedOpen = openVault.Replace("\\", "\\\\");
+            var escapedClosed = newerClosedVault.Replace("\\", "\\\\");
+            File.WriteAllText(
+                Path.Combine(appDataDirectory, "obsidian", "obsidian.json"),
+                "{\"vaults\":{\"a\":{\"path\":\"" + escapedOpen + "\",\"ts\":1,\"open\":true},\"b\":{\"path\":\"" + escapedClosed + "\",\"ts\":999,\"open\":false}}}");
+
+            var path = ExportOptions.ResolveDefaultOutputPath(appDataDirectory, Path.Combine(tempRoot, "Downloads"));
+
+            path.Should().Be(Path.Combine(openVault, "OneNoteExport"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
     }
 
     [Fact]

@@ -112,13 +112,77 @@ namespace OneNoteMarkdownExporter.Services
         }
 
         /// <summary>
-        /// Gets the default output path (Downloads\OneNoteExport).
+        /// Gets the default output path. Uses OneNoteExport inside the active Obsidian vault when
+        /// one is detected, otherwise Downloads\OneNoteExport.
         /// </summary>
         public static string GetDefaultOutputPath()
         {
+            var appDataDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var downloadsPath = TryGetDownloadsFolderPath()
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-            return Path.Combine(downloadsPath, "OneNoteExport");
+            return ResolveDefaultOutputPath(appDataDirectory, downloadsPath);
+        }
+
+        public static string ResolveDefaultOutputPath(string appDataDirectory, string fallbackDownloadsDirectory)
+        {
+            var root = TryGetObsidianVaultPath(appDataDirectory) ?? fallbackDownloadsDirectory;
+            return Path.Combine(root, "OneNoteExport");
+        }
+
+        private static string? TryGetObsidianVaultPath(string appDataDirectory)
+        {
+            try
+            {
+                var configPath = Path.Combine(appDataDirectory, "obsidian", "obsidian.json");
+                if (!File.Exists(configPath))
+                {
+                    return null;
+                }
+
+                using var document = JsonDocument.Parse(File.ReadAllText(configPath));
+                if (!document.RootElement.TryGetProperty("vaults", out var vaults) || vaults.ValueKind != JsonValueKind.Object)
+                {
+                    return null;
+                }
+
+                string? selectedPath = null;
+                long selectedTimestamp = -1;
+                var selectedIsOpen = false;
+                foreach (var vault in vaults.EnumerateObject())
+                {
+                    if (vault.Value.ValueKind != JsonValueKind.Object
+                        || !vault.Value.TryGetProperty("path", out var pathProperty))
+                    {
+                        continue;
+                    }
+
+                    var vaultPath = pathProperty.GetString();
+                    if (string.IsNullOrWhiteSpace(vaultPath) || !Directory.Exists(vaultPath))
+                    {
+                        continue;
+                    }
+
+                    var isOpen = vault.Value.TryGetProperty("open", out var openProperty) && openProperty.ValueKind == JsonValueKind.True;
+                    var timestamp = vault.Value.TryGetProperty("ts", out var timestampProperty) && timestampProperty.TryGetInt64(out var parsedTimestamp)
+                        ? parsedTimestamp
+                        : 0;
+
+                    if (selectedPath == null
+                        || (isOpen && !selectedIsOpen)
+                        || (isOpen == selectedIsOpen && timestamp > selectedTimestamp))
+                    {
+                        selectedPath = vaultPath;
+                        selectedIsOpen = isOpen;
+                        selectedTimestamp = timestamp;
+                    }
+                }
+
+                return selectedPath;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static string? TryGetDownloadsFolderPath()

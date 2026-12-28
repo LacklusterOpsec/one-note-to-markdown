@@ -47,6 +47,15 @@ public partial class App : System.Windows.Application
         else
         {
             // GUI mode - normal WPF startup
+            DispatcherUnhandledException += (_, args) =>
+            {
+                System.Windows.MessageBox.Show(
+                    $"Unexpected error: {args.Exception.Message}",
+                    "OneNote to Markdown Exporter",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                args.Handled = true;
+            };
             StartupUri = new Uri("MainWindow.xaml", UriKind.Relative);
             base.OnStartup(e);
         }

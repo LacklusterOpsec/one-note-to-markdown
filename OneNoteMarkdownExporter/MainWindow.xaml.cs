@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Interop;
@@ -13,12 +14,14 @@ namespace OneNoteMarkdownExporter
 {
     public partial class MainWindow : Window
     {
-        private readonly ExportService _exportService;
+        private ExportService? _exportService;
         private CancellationTokenSource? _cts;
         private const string NoFailuresMessage = "No failures.";
         private const int DwmwaUseImmersiveDarkMode = 20;
         private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
         private int _failureLogCount;
+        private bool _isUpdatingSelection;
+        private bool _isLoadingNotebooks;
 
         private enum StatusTone
         {
@@ -31,13 +34,18 @@ namespace OneNoteMarkdownExporter
         public MainWindow()
         {
             InitializeComponent();
-            _exportService = new ExportService();
             Loaded += MainWindow_Loaded;
 
             OneNoteItem.SelectionChanged += OnSelectionChanged;
 
             SetDefaultOutputPath();
             UpdateAssetOrganizationUi();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            OneNoteItem.SelectionChanged -= OnSelectionChanged;
+            base.OnClosed(e);
         }
 
         [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
@@ -103,6 +111,11 @@ namespace OneNoteMarkdownExporter
 
         private void OnSelectionChanged(object? sender, EventArgs e)
         {
+            if (_isUpdatingSelection)
+            {
+                return;
+            }
+
             if (!Dispatcher.CheckAccess())
             {
                 Dispatcher.Invoke(UpdateSelectionStatus);
@@ -113,18 +126,51 @@ namespace OneNoteMarkdownExporter
             }
         }
 
+        private void ItemCheckBox_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isUpdatingSelection)
+            {
+                return;
+            }
+
+            if (sender is not System.Windows.Controls.CheckBox checkBox || checkBox.DataContext is not OneNoteItem item)
+            {
+                return;
+            }
+
+            var roots = NotebookTree.ItemsSource as IList<OneNoteItem>;
+            if (roots == null)
+            {
+                return;
+            }
+
+            _isUpdatingSelection = true;
+            try
+            {
+                var shouldSelect = checkBox.IsChecked == true;
+                item.IsSelected = shouldSelect;
+                ExportSelectionHelper.ApplySelectionToggle(roots, item, shouldSelect);
+            }
+            finally
+            {
+                _isUpdatingSelection = false;
+            }
+
+            UpdateSelectionStatus();
+        }
+
         private void UpdateSelectionStatus()
         {
-            var items = NotebookTree.ItemsSource as List<OneNoteItem>;
-            var selectedCount = items != null ? CountSelectedItems(items) : 0;
+            var items = NotebookTree.ItemsSource as IList<OneNoteItem>;
+            var selectedPages = items != null ? ExportSelectionHelper.CountPagesToExport(items) : 0;
 
-            if (selectedCount > 0)
+            if (selectedPages > 0)
             {
                 SelectionStatusBorder.Background = GetThemeBrush("SelectionStatusSelectedBackgroundBrush");
                 SelectionStatusBorder.BorderBrush = GetThemeBrush("SelectionStatusSelectedBorderBrush");
                 SelectionStatusIcon.Foreground = GetThemeBrush("StatusSuccessBrush");
                 SelectionStatusIcon.Text = "✓";
-                SelectionStatusText.Text = $"{selectedCount} item{(selectedCount == 1 ? "" : "s")} selected for export";
+                SelectionStatusText.Text = $"{selectedPages} page{(selectedPages == 1 ? "" : "s")} selected for export";
                 ExportButton.IsEnabled = true;
             }
             else
@@ -138,42 +184,53 @@ namespace OneNoteMarkdownExporter
             }
         }
 
-        private int CountSelectedItems(List<OneNoteItem> items)
+        private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            var count = 0;
-            foreach (var item in items)
+            await LoadNotebooksAsync();
+        }
+
+        private async Task LoadNotebooksAsync()
+        {
+            if (_isLoadingNotebooks)
             {
-                if (item.IsSelected) count++;
-                count += CountSelectedItems(item.Children);
+                return;
             }
 
-            return count;
-        }
-
-        private void MainWindow_Loaded(object sender, RoutedEventArgs e)
-        {
-            LoadNotebooks();
-        }
-
-        private void LoadNotebooks()
-        {
+            _isLoadingNotebooks = true;
+            RefreshButton.IsEnabled = false;
             try
             {
-                var items = _exportService.GetNotebookHierarchy();
-                NotebookTree.ItemsSource = items;
+                Log("Loading OneNote notebooks...");
+                var loaded = await Task.Run(() =>
+                {
+                    var service = new ExportService();
+                    var items = service.GetNotebookHierarchy();
+                    return (Service: service, Items: items);
+                });
+                _exportService = loaded.Service;
+                NotebookTree.ItemsSource = loaded.Items;
                 Log("Notebooks loaded successfully.");
                 UpdateSelectionStatus();
             }
             catch (Exception ex)
             {
                 Log($"Error loading notebooks: {ex.Message}");
-                System.Windows.MessageBox.Show("Error loading OneNote. Make sure OneNote Desktop is running.", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(
+                    $"Error loading OneNote: {ex.Message}\n\nMake sure OneNote Desktop is installed and running.",
+                    "Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            finally
+            {
+                _isLoadingNotebooks = false;
+                RefreshButton.IsEnabled = true;
             }
         }
 
-        private void RefreshButton_Click(object sender, RoutedEventArgs e)
+        private async void RefreshButton_Click(object sender, RoutedEventArgs e)
         {
-            LoadNotebooks();
+            await LoadNotebooksAsync();
         }
 
         private void BrowseButton_Click(object sender, RoutedEventArgs e)
@@ -264,6 +321,13 @@ namespace OneNoteMarkdownExporter
             var items = NotebookTree.ItemsSource as List<OneNoteItem>;
             if (items == null) return;
 
+            var exportService = _exportService;
+            if (exportService == null)
+            {
+                System.Windows.MessageBox.Show("OneNote is not loaded yet. Wait for notebooks to finish loading and try again.", "Export", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             var totalPages = ExportSelectionHelper.CountPagesToExport(items);
             if (totalPages == 0)
             {
@@ -325,7 +389,7 @@ namespace OneNoteMarkdownExporter
             ExportResult result;
             var generalFailureLogged = false;
 
-            if (options.ApplyLinting && _exportService.IsMarkdownCliLinterAvailable)
+            if (options.ApplyLinting && exportService.IsMarkdownCliLinterAvailable)
             {
                 Log("Markdown linting enabled (markdownlint-cli2)");
             }
@@ -334,7 +398,7 @@ namespace OneNoteMarkdownExporter
 
             try
             {
-                result = await _exportService.ExportSelectedAsync(items, options, progress, token);
+                result = await exportService.ExportSelectedAsync(items, options, progress, token);
             }
             catch (Exception ex)
             {

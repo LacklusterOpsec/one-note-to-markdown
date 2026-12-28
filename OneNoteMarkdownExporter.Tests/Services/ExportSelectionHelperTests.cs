@@ -128,4 +128,56 @@ public class ExportSelectionHelperTests
 
         result.Should().BeTrue();
     }
+
+    [Fact]
+    public void ApplySelectionToggle_WhenCheckingNotebook_SelectsAllDescendants()
+    {
+        var firstPage = new OneNoteItem { Name = "First Page", Type = OneNoteItemType.Page };
+        var secondPage = new OneNoteItem { Name = "Second Page", Type = OneNoteItemType.Page };
+        var section = new OneNoteItem { Name = "Section", Type = OneNoteItemType.Section, Children = { firstPage, secondPage } };
+        var notebook = new OneNoteItem { Name = "Notebook", Type = OneNoteItemType.Notebook, Children = { section } };
+        var roots = new List<OneNoteItem> { notebook };
+
+        ExportSelectionHelper.ApplySelectionToggle(roots, notebook, isSelected: true);
+
+        notebook.IsSelected.Should().BeTrue();
+        section.IsSelected.Should().BeTrue();
+        firstPage.IsSelected.Should().BeTrue();
+        secondPage.IsSelected.Should().BeTrue();
+        ExportSelectionHelper.CountPagesToExport(roots).Should().Be(2);
+    }
+
+    [Fact]
+    public void ApplySelectionToggle_WhenUncheckingOnePage_ClearsAncestorsAndKeepsOtherPagesSelected()
+    {
+        var firstPage = new OneNoteItem { Name = "First Page", Type = OneNoteItemType.Page, IsSelected = true };
+        var secondPage = new OneNoteItem { Name = "Second Page", Type = OneNoteItemType.Page, IsSelected = true };
+        var section = new OneNoteItem { Name = "Section", Type = OneNoteItemType.Section, IsSelected = true, Children = { firstPage, secondPage } };
+        var notebook = new OneNoteItem { Name = "Notebook", Type = OneNoteItemType.Notebook, IsSelected = true, Children = { section } };
+        var roots = new List<OneNoteItem> { notebook };
+
+        ExportSelectionHelper.ApplySelectionToggle(roots, secondPage, isSelected: false);
+
+        notebook.IsSelected.Should().BeFalse();
+        section.IsSelected.Should().BeFalse();
+        firstPage.IsSelected.Should().BeTrue();
+        secondPage.IsSelected.Should().BeFalse();
+        ExportSelectionHelper.CountPagesToExport(roots).Should().Be(1);
+    }
+
+    [Fact]
+    public void ApplySelectionToggle_WhenUncheckingSection_ClearsNotebookAndAllDescendants()
+    {
+        var page = new OneNoteItem { Name = "Page", Type = OneNoteItemType.Page, IsSelected = true };
+        var section = new OneNoteItem { Name = "Section", Type = OneNoteItemType.Section, IsSelected = true, Children = { page } };
+        var notebook = new OneNoteItem { Name = "Notebook", Type = OneNoteItemType.Notebook, IsSelected = true, Children = { section } };
+        var roots = new List<OneNoteItem> { notebook };
+
+        ExportSelectionHelper.ApplySelectionToggle(roots, section, isSelected: false);
+
+        notebook.IsSelected.Should().BeFalse();
+        section.IsSelected.Should().BeFalse();
+        page.IsSelected.Should().BeFalse();
+        ExportSelectionHelper.CountPagesToExport(roots).Should().Be(0);
+    }
 }

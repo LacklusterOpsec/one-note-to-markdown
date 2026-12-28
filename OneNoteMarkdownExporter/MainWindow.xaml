@@ -37,7 +37,7 @@
                 <TreeView.ItemTemplate>
                     <HierarchicalDataTemplate DataType="{x:Type models:OneNoteItem}" ItemsSource="{Binding Children}">
                         <StackPanel Orientation="Horizontal">
-                            <CheckBox IsChecked="{Binding IsSelected}" Margin="0,0,6,0"/>
+                            <CheckBox IsChecked="{Binding IsSelected}" Click="ItemCheckBox_Click" Margin="0,0,6,0"/>
                             <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </HierarchicalDataTemplate>
@@ -99,11 +99,6 @@
                             </Grid.RowDefinitions>
 
                             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,8">
-                                <CheckBox x:Name="ExpandCollapsedBox" Content="Try to expand collapsed paragraphs" IsChecked="True" FontWeight="Normal" Margin="0,0,0,2"/>
-                                <TextBlock Text="Works only for writable notebooks." TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" Margin="25,0,0,0"/>
-                            </StackPanel>
-
-                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,8">
                                 <CheckBox x:Name="OverwriteExistingBox" Content="Overwrite existing files" IsChecked="True" FontWeight="Normal" Margin="0,0,0,2"/>
                                 <TextBlock Text="Keeps repeated exports in sync." TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" Margin="25,0,0,0"/>
                             </StackPanel>

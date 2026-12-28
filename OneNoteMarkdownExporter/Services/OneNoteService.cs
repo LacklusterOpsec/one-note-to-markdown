@@ -234,50 +234,5 @@ namespace OneNoteMarkdownExporter.Services
                 return null;
             }
         }
-        
-        public void UpdatePageContent(string xml)
-        {
-            _oneNoteApp.UpdatePageContent(xml);
-        }
-
-        public bool ExpandCollapsedParagraphs(string pageId)
-        {
-            try
-            {
-                string xml;
-                _oneNoteApp.GetPageContent(pageId, out xml, PageInfo.piAll);
-
-                var doc = XDocument.Parse(xml);
-                if (doc.Root == null) return false;
-
-                var ns = doc.Root.Name.Namespace;
-
-                // Check if ReadOnly
-                var isReadOnly = doc.Root.Attribute("isReadOnly")?.Value == "true";
-                if (isReadOnly) return false; // Cannot modify
-
-                bool modified = false;
-                foreach (var oe in doc.Descendants(ns + "OE"))
-                {
-                    var collapsed = oe.Attribute("collapsed");
-                    if (collapsed != null && collapsed.Value == "true")
-                    {
-                        collapsed.Remove();
-                        modified = true;
-                    }
-                }
-
-                if (modified)
-                {
-                    _oneNoteApp.UpdatePageContent(doc.ToString());
-                    return true;
-                }
-                return false;
-            }
-            catch
-            {
-                return false;
-            }
-        }
     }
 }

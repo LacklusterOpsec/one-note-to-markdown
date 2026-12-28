@@ -56,5 +56,47 @@ namespace OneNoteMarkdownExporter.Services
 
             return false;
         }
+
+        /// <summary>
+        /// Applies a checkbox toggle to the tree: checking an item selects all of its
+        /// descendants, while unchecking it clears selected ancestors so that other
+        /// checked siblings continue to export without forcing the unchecked item back in.
+        /// </summary>
+        public static void ApplySelectionToggle(IList<OneNoteItem> roots, OneNoteItem item, bool isSelected)
+        {
+            SetSelectedRecursive(item, isSelected);
+            if (!isSelected)
+            {
+                ClearSelectedAncestors(roots, item);
+            }
+        }
+
+        private static void SetSelectedRecursive(OneNoteItem item, bool isSelected)
+        {
+            item.IsSelected = isSelected;
+            foreach (var child in item.Children)
+            {
+                SetSelectedRecursive(child, isSelected);
+            }
+        }
+
+        private static bool ClearSelectedAncestors(IList<OneNoteItem> items, OneNoteItem target)
+        {
+            foreach (var item in items)
+            {
+                if (ReferenceEquals(item, target))
+                {
+                    return true;
+                }
+
+                if (ClearSelectedAncestors(item.Children, target))
+                {
+                    item.IsSelected = false;
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 }

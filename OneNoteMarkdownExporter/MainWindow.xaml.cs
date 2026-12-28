@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Forms;
+using System.Windows.Interop;
 using OneNoteMarkdownExporter.Models;
 using OneNoteMarkdownExporter.Services;
 
@@ -15,7 +16,17 @@ namespace OneNoteMarkdownExporter
         private readonly ExportService _exportService;
         private CancellationTokenSource? _cts;
         private const string NoFailuresMessage = "No failures.";
+        private const int DwmwaUseImmersiveDarkMode = 20;
+        private const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
         private int _failureLogCount;
+
+        private enum StatusTone
+        {
+            Info,
+            Success,
+            Warning,
+            Error
+        }
 
         public MainWindow()
         {
@@ -27,6 +38,38 @@ namespace OneNoteMarkdownExporter
 
             SetDefaultOutputPath();
             UpdateAssetOrganizationUi();
+        }
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll", PreserveSig = true)]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int attributeSize);
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+
+            var handle = new WindowInteropHelper(this).Handle;
+            if (handle == IntPtr.Zero)
+            {
+                return;
+            }
+
+            var enabled = 1;
+            try
+            {
+                if (DwmSetWindowAttribute(handle, DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int)) != 0)
+                {
+                    DwmSetWindowAttribute(handle, DwmwaUseImmersiveDarkModeBefore20H1, ref enabled, sizeof(int));
+                }
+            }
+            catch
+            {
+                // Dark title bar is cosmetic; older Windows builds may not support it.
+            }
+        }
+
+        private System.Windows.Media.Brush GetThemeBrush(string resourceKey)
+        {
+            return (System.Windows.Media.Brush)FindResource(resourceKey);
         }
 
         private void SetDefaultOutputPath()
@@ -77,16 +120,18 @@ namespace OneNoteMarkdownExporter
 
             if (selectedCount > 0)
             {
-                SelectionStatusBorder.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#D4EDDA"));
-                SelectionStatusBorder.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#C3E6CB"));
+                SelectionStatusBorder.Background = GetThemeBrush("SelectionStatusSelectedBackgroundBrush");
+                SelectionStatusBorder.BorderBrush = GetThemeBrush("SelectionStatusSelectedBorderBrush");
+                SelectionStatusIcon.Foreground = GetThemeBrush("StatusSuccessBrush");
                 SelectionStatusIcon.Text = "✓";
                 SelectionStatusText.Text = $"{selectedCount} item{(selectedCount == 1 ? "" : "s")} selected for export";
                 ExportButton.IsEnabled = true;
             }
             else
             {
-                SelectionStatusBorder.Background = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FFF3CD"));
-                SelectionStatusBorder.BorderBrush = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#FFECB5"));
+                SelectionStatusBorder.Background = GetThemeBrush("SelectionStatusEmptyBackgroundBrush");
+                SelectionStatusBorder.BorderBrush = GetThemeBrush("SelectionStatusEmptyBorderBrush");
+                SelectionStatusIcon.Foreground = GetThemeBrush("StatusWarningBrush");
                 SelectionStatusIcon.Text = "⚠";
                 SelectionStatusText.Text = "Select notebooks, sections, or pages from the tree to export";
                 ExportButton.IsEnabled = false;
@@ -224,7 +269,7 @@ namespace OneNoteMarkdownExporter
             {
                 ExportProgressBar.IsIndeterminate = false;
                 ExportProgressBar.Value = 0;
-                SetExportStatus("No pages selected for export.", "#856404");
+                SetExportStatus("No pages selected for export.", StatusTone.Warning);
                 Log("No pages selected for export.");
                 return;
             }
@@ -238,7 +283,7 @@ namespace OneNoteMarkdownExporter
             ExportProgressBar.Maximum = totalPages;
             ExportProgressBar.Value = 0;
             ExportProgressBar.IsIndeterminate = false;
-            SetExportStatus($"Exported 0 of {totalPages} pages...", "#0C5460");
+            SetExportStatus($"Exported 0 of {totalPages} pages...", StatusTone.Info);
             Log("Starting export...");
 
             var options = new ExportOptions
@@ -271,7 +316,7 @@ namespace OneNoteMarkdownExporter
                 ExportProgressBar.Value = 0;
                 LogGeneralFailure("Preparing assets folder", ex);
                 ExportLogTabs.SelectedItem = FailureLogTab;
-                SetExportStatus("Export failed.", "#721C24");
+                SetExportStatus("Export failed.", StatusTone.Error);
                 return;
             }
 
@@ -312,24 +357,24 @@ namespace OneNoteMarkdownExporter
             if (token.IsCancellationRequested)
             {
                 ExportProgressBar.Value = result.ExportedPages;
-                SetExportStatus($"Export stopped. {result.ExportedPages} of {totalPages} pages exported.", "#856404");
+                SetExportStatus($"Export stopped. {result.ExportedPages} of {totalPages} pages exported.", StatusTone.Warning);
             }
             else if (!string.IsNullOrEmpty(result.Error) || result.FailedPages > 0)
             {
                 ExportProgressBar.Value = result.ExportedPages;
                 if (result.FailedPages > 0)
                 {
-                    SetExportStatus($"Export finished with errors. {result.ExportedPages} of {totalPages} pages exported, {result.FailedPages} failed.", "#721C24");
+                    SetExportStatus($"Export finished with errors. {result.ExportedPages} of {totalPages} pages exported, {result.FailedPages} failed.", StatusTone.Error);
                 }
                 else
                 {
-                    SetExportStatus($"Export failed. {result.ExportedPages} of {totalPages} pages exported.", "#721C24");
+                    SetExportStatus($"Export failed. {result.ExportedPages} of {totalPages} pages exported.", StatusTone.Error);
                 }
             }
             else
             {
                 ExportProgressBar.Value = totalPages;
-                SetExportStatus($"Export completed successfully. {result.ExportedPages} of {totalPages} pages exported.", "#155724");
+                SetExportStatus($"Export completed successfully. {result.ExportedPages} of {totalPages} pages exported.", StatusTone.Success);
             }
 
             if (_failureLogCount > 0)
@@ -406,13 +451,19 @@ namespace OneNoteMarkdownExporter
         {
             ExportProgressBar.Value = exportedPages;
             var failedText = failedPages > 0 ? $", {failedPages} failed" : "";
-            SetExportStatus($"Exported {exportedPages} of {totalPages} pages{failedText}...", "#0C5460");
+            SetExportStatus($"Exported {exportedPages} of {totalPages} pages{failedText}...", StatusTone.Info);
         }
 
-        private void SetExportStatus(string message, string colorHex)
+        private void SetExportStatus(string message, StatusTone tone)
         {
             ExportStatusText.Text = message;
-            ExportStatusText.Foreground = new System.Windows.Media.SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(colorHex));
+            ExportStatusText.Foreground = GetThemeBrush(tone switch
+            {
+                StatusTone.Success => "StatusSuccessBrush",
+                StatusTone.Warning => "StatusWarningBrush",
+                StatusTone.Error => "StatusErrorBrush",
+                _ => "StatusInfoBrush"
+            });
         }
 
         private void ResetFailureLog()

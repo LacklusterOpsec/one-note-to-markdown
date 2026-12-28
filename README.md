@@ -30,6 +30,7 @@ Go to [GitHub Releases](https://github.com/segunak/one-note-to-markdown/releases
 ## Features
 
 - **Two ways to run** - GUI for interactive use, CLI for scripting and automation
+- **Dark interface** - The GUI uses a dark theme by default with a dark title bar and contrast-checked colors
 - **Tree view selection** - Pick entire notebooks, specific sections, or individual pages
 - **Subpage hierarchy** - OneNote subpages export into nested folders
 - **Clean Markdown output** - Proper formatting, no leftover HTML tags

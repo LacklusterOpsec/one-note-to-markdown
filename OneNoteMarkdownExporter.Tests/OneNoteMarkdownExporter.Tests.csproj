@@ -29,4 +29,10 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\OneNoteMarkdownExporter\Themes\DarkTheme.xaml" Link="Themes\DarkTheme.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\OneNoteMarkdownExporter\MainWindow.xaml" Link="MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\OneNoteMarkdownExporter\App.xaml" Link="App.xaml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

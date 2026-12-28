@@ -1,3 +1,4 @@
+using System.IO;
 using FluentAssertions;
 using OneNoteMarkdownExporter.Services;
 using Xunit;
@@ -52,6 +53,35 @@ public class CliHandlerTests
     }
 
     #endregion
+
+    [Fact]
+    public void ShouldPrintProgress_WithQuiet_OnlyShowsPageFailures()
+    {
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.Message, Message = "Error log page" }, quiet: true).Should().BeFalse();
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.Warning, Message = "Warning" }, quiet: true).Should().BeFalse();
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.PageExported, Message = "Exported" }, quiet: true).Should().BeFalse();
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.PageFailed, Message = "Failed" }, quiet: true).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ShouldPrintProgress_WithoutQuiet_ShowsAllKinds()
+    {
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.Message, Message = "Message" }, quiet: false).Should().BeTrue();
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.Warning, Message = "Warning" }, quiet: false).Should().BeTrue();
+        CliHandler.ShouldPrintProgress(new ExportProgressUpdate { Kind = ExportProgressKind.PageFailed, Message = "Failed" }, quiet: false).Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsOneNoteComFailure_DetectsDirectAndWrappedComExceptions()
+    {
+        var direct = new System.Runtime.InteropServices.COMException("OneNote failed");
+        var wrapped = new Exception("Could not initialize OneNote", direct);
+
+        CliHandler.IsOneNoteComFailure(direct).Should().BeTrue();
+        CliHandler.IsOneNoteComFailure(wrapped).Should().BeTrue();
+        CliHandler.IsOneNoteComFailure(new IOException("disk failed")).Should().BeFalse();
+        CliHandler.IsOneNoteComFailure(null).Should().BeFalse();
+    }
 
     #region ShouldRunCli Tests - CLI Mode Activated
 

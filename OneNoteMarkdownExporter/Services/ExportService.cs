@@ -122,13 +122,20 @@ namespace OneNoteMarkdownExporter.Services
                 var notebooks = _oneNoteService.GetNotebookHierarchy();
 
                 // Apply selection criteria
-                var selectedItems = ApplySelectionCriteria(notebooks, options);
+                var selectedItems = ApplySelectionCriteria(notebooks, options, out var unmatchedSelections);
+                if (unmatchedSelections.Count > 0)
+                {
+                    result.Error = $"Selection did not match OneNote content: {string.Join("; ", unmatchedSelections)}";
+                    Report(progress, ExportProgressKind.Message, $"Export failed: {result.Error}");
+                    return result;
+                }
 
                 return await ExportItemsAsync(selectedItems, options, progress, cancellationToken);
             }
             catch (Exception ex)
             {
                 result.Error = ex.Message;
+                result.FailureException = ex;
                 Report(progress, ExportProgressKind.Message, $"Export failed: {ex.Message}");
             }
 
@@ -151,6 +158,7 @@ namespace OneNoteMarkdownExporter.Services
             catch (Exception ex)
             {
                 result.Error = ex.Message;
+                result.FailureException = ex;
                 Report(progress, ExportProgressKind.Message, $"Export failed: {ex.Message}");
             }
 
@@ -195,8 +203,10 @@ namespace OneNoteMarkdownExporter.Services
             return markdown;
         }
 
-        private List<OneNoteItem> ApplySelectionCriteria(List<OneNoteItem> notebooks, ExportOptions options)
+        private List<OneNoteItem> ApplySelectionCriteria(List<OneNoteItem> notebooks, ExportOptions options, out List<string> unmatchedSelections)
         {
+            unmatchedSelections = new List<string>();
+
             if (options.ExportAll)
             {
                 // Select all items
@@ -209,13 +219,24 @@ namespace OneNoteMarkdownExporter.Services
             // Filter by notebook names
             if (options.NotebookNames != null && options.NotebookNames.Count > 0)
             {
-                foreach (var notebook in notebooks)
+                foreach (var requestedName in options.NotebookNames)
                 {
-                    if (options.NotebookNames.Any(n => 
-                        notebook.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))
+                    var matches = notebooks
+                        .Where(notebook => notebook.Name.Equals(requestedName, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (matches.Count == 0)
+                    {
+                        unmatchedSelections.Add($"Notebook not found: '{requestedName}'");
+                        continue;
+                    }
+
+                    foreach (var notebook in matches)
                     {
                         SelectAllRecursive(notebook);
-                        result.Add(notebook);
+                        if (!result.Contains(notebook))
+                        {
+                            result.Add(notebook);
+                        }
                     }
                 }
             }
@@ -226,12 +247,15 @@ namespace OneNoteMarkdownExporter.Services
                 foreach (var sectionPath in options.SectionPaths)
                 {
                     var item = FindItemByPath(notebooks, sectionPath);
-                    if (item != null)
+                    if (item == null)
                     {
-                        SelectAllRecursive(item);
-                        // Add to result, ensuring parent structure is maintained
-                        AddItemWithParentStructure(notebooks, item, result);
+                        unmatchedSelections.Add($"Section not found: '{sectionPath}'");
+                        continue;
                     }
+
+                    SelectAllRecursive(item);
+                    // Add to result, ensuring parent structure is maintained
+                    AddItemWithParentStructure(notebooks, item, result);
                 }
             }
 
@@ -241,11 +265,14 @@ namespace OneNoteMarkdownExporter.Services
                 foreach (var pageId in options.PageIds)
                 {
                     var page = FindItemById(notebooks, pageId);
-                    if (page != null)
+                    if (page == null)
                     {
-                        page.IsSelected = true;
-                        AddItemWithParentStructure(notebooks, page, result);
+                        unmatchedSelections.Add($"Page not found: '{pageId}'");
+                        continue;
                     }
+
+                    page.IsSelected = true;
+                    AddItemWithParentStructure(notebooks, page, result);
                 }
             }
 
@@ -333,11 +360,6 @@ namespace OneNoteMarkdownExporter.Services
 
             options.OutputPath = Path.GetFullPath(options.OutputPath);
             options.Validate();
-
-            if (!Directory.Exists(options.OutputPath))
-            {
-                Directory.CreateDirectory(options.OutputPath);
-            }
         }
 
         private async Task<ExportResult> ExportItemsAsync(
@@ -363,6 +385,11 @@ namespace OneNoteMarkdownExporter.Services
                 Report(progress, ExportProgressKind.Message, "Dry run mode - listing items that would be exported:", result);
                 ListItems(selectedItems, progress, result, "");
                 return result;
+            }
+
+            if (!Directory.Exists(options.OutputPath))
+            {
+                Directory.CreateDirectory(options.OutputPath);
             }
 
             if (options.ApplyLinting && !_cliLinter.IsAvailable)
@@ -709,6 +736,7 @@ namespace OneNoteMarkdownExporter.Services
         public int ExportedPages { get; set; }
         public int FailedPages { get; set; }
         public string? Error { get; set; }
+        public Exception? FailureException { get; set; }
         public List<string> Failures { get; } = new();
         public List<string> Warnings { get; } = new();
         public bool Success => string.IsNullOrEmpty(Error) && FailedPages == 0;

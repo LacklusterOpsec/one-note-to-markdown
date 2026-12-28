@@ -1036,6 +1036,136 @@ public class ExportServiceTests
         }
     }
 
+    [Fact]
+    public async Task ExportAsync_WithUnmatchedNotebookName_ReturnsErrorWithoutReadingPages()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new FakeOneNoteExportSource { Hierarchy = CreateUnselectedHierarchy() };
+        var service = new ExportService(source, new RecordingMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions
+        {
+            OutputPath = outputPath,
+            NotebookNames = new List<string> { "Missing Notebook" },
+            ApplyLinting = false
+        };
+
+        try
+        {
+            var result = await service.ExportAsync(options);
+
+            result.Success.Should().BeFalse();
+            result.Error.Should().Contain("Notebook not found: 'Missing Notebook'");
+            result.ExportedPages.Should().Be(0);
+            source.RequestedPageIds.Should().BeEmpty();
+            Directory.Exists(outputPath).Should().BeFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportAsync_WithUnmatchedSectionAndPageSelections_ListsEveryMissingItem()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new FakeOneNoteExportSource { Hierarchy = CreateUnselectedHierarchy() };
+        var service = new ExportService(source, new RecordingMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions
+        {
+            OutputPath = outputPath,
+            SectionPaths = new List<string> { "Project Notebook/Missing Section" },
+            PageIds = new List<string> { "missing-page-id" },
+            ApplyLinting = false
+        };
+
+        try
+        {
+            var result = await service.ExportAsync(options);
+
+            result.Success.Should().BeFalse();
+            result.Error.Should().Contain("Section not found: 'Project Notebook/Missing Section'");
+            result.Error.Should().Contain("Page not found: 'missing-page-id'");
+            source.RequestedPageIds.Should().BeEmpty();
+            Directory.Exists(outputPath).Should().BeFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportAsync_WithMatchingSectionPath_ExportsOnlyMatchedPages()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new FakeOneNoteExportSource { Hierarchy = CreateUnselectedHierarchy() };
+        var service = new ExportService(source, new RecordingMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions
+        {
+            OutputPath = outputPath,
+            SectionPaths = new List<string> { "Project Notebook/Meeting Notes" },
+            ApplyLinting = false,
+            PreserveDates = false,
+            Overwrite = true
+        };
+
+        try
+        {
+            var result = await service.ExportAsync(options);
+
+            result.Success.Should().BeTrue(result.Error);
+            result.ExportedPages.Should().Be(1);
+            source.RequestedPageIds.Should().Equal("page-id");
+            File.Exists(Path.Combine(outputPath, "Project Notebook", "Meeting Notes", "Planning Page.md")).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportAsync_WhenHierarchyLoadThrowsComException_PreservesFailureException()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new FakeOneNoteExportSource
+        {
+            HierarchyException = new System.Runtime.InteropServices.COMException("OneNote unavailable")
+        };
+        var service = new ExportService(source, new RecordingMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ExportAll = true, ApplyLinting = false };
+
+        try
+        {
+            var result = await service.ExportAsync(options);
+
+            result.Success.Should().BeFalse();
+            result.Error.Should().Contain("OneNote unavailable");
+            result.FailureException.Should().BeOfType<System.Runtime.InteropServices.COMException>();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    private static List<OneNoteItem> CreateUnselectedHierarchy()
+    {
+        var hierarchy = CreateSelectedHierarchy();
+        ClearSelection(hierarchy);
+        return hierarchy;
+    }
+
+    private static void ClearSelection(IEnumerable<OneNoteItem> items)
+    {
+        foreach (var item in items)
+        {
+            item.IsSelected = false;
+            ClearSelection(item.Children);
+        }
+    }
+
     private static List<OneNoteItem> CreateHierarchy(params OneNoteItem[] pages)
     {
         var section = new OneNoteItem
@@ -1212,11 +1342,18 @@ public class ExportServiceTests
     private sealed class FakeOneNoteExportSource : IOneNoteExportSource
     {
         public string PageXml { get; init; } = "<one:Page xmlns:one=\"http://schemas.microsoft.com/office/onenote/2013/onenote\" />";
+        public List<OneNoteItem>? Hierarchy { get; init; }
+        public Exception? HierarchyException { get; init; }
         public List<string> RequestedPageIds { get; } = new();
 
         public List<OneNoteItem> GetNotebookHierarchy()
         {
-            return CreateSelectedHierarchy();
+            if (HierarchyException != null)
+            {
+                throw HierarchyException;
+            }
+
+            return Hierarchy ?? CreateSelectedHierarchy();
         }
 
         public string GetPageContent(string pageId)

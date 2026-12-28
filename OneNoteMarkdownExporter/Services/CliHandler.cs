@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.CommandLine;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using OneNoteMarkdownExporter.Models;
@@ -204,12 +205,19 @@ namespace OneNoteMarkdownExporter.Services
 
         private static async Task<int> ExecuteAsync(ExportOptions options, bool listMode, CancellationToken cancellationToken)
         {
-            var exportService = new ExportService();
-
             // Console progress reporter
             var progress = new Progress<ExportProgressUpdate>(update =>
             {
-                if (!options.Quiet || update.Kind == ExportProgressKind.PageFailed || update.Message.Contains("Error") || update.Message.Contains("failed"))
+                if (!ShouldPrintProgress(update, options.Quiet))
+                {
+                    return;
+                }
+
+                if (options.Quiet)
+                {
+                    Console.Error.WriteLine(update.Message);
+                }
+                else
                 {
                     Console.WriteLine(update.Message);
                 }
@@ -217,6 +225,8 @@ namespace OneNoteMarkdownExporter.Services
 
             try
             {
+                var exportService = new ExportService();
+
                 // List mode - just show hierarchy
                 if (listMode)
                 {
@@ -281,6 +291,13 @@ namespace OneNoteMarkdownExporter.Services
 
                 if (!string.IsNullOrEmpty(result.Error))
                 {
+                    if (IsOneNoteComFailure(result.FailureException))
+                    {
+                        Console.Error.WriteLine($"OneNote COM error: {result.FailureException!.Message}");
+                        Console.Error.WriteLine("Make sure OneNote is installed and not running in a protected mode.");
+                        return 2;
+                    }
+
                     Console.Error.WriteLine($"Export error: {result.Error}");
                     return 1;
                 }
@@ -307,7 +324,7 @@ namespace OneNoteMarkdownExporter.Services
 
                 return result.FailedPages > 0 ? 1 : 0;
             }
-            catch (System.Runtime.InteropServices.COMException ex)
+            catch (COMException ex)
             {
                 Console.Error.WriteLine($"OneNote COM error: {ex.Message}");
                 Console.Error.WriteLine("Make sure OneNote is installed and not running in a protected mode.");
@@ -315,6 +332,13 @@ namespace OneNoteMarkdownExporter.Services
             }
             catch (Exception ex)
             {
+                if (IsOneNoteComFailure(ex))
+                {
+                    Console.Error.WriteLine($"OneNote COM error: {ex.Message}");
+                    Console.Error.WriteLine("Make sure OneNote is installed and not running in a protected mode.");
+                    return 2;
+                }
+
                 Console.Error.WriteLine($"Error: {ex.Message}");
                 if (options.Verbose)
                 {
@@ -322,6 +346,31 @@ namespace OneNoteMarkdownExporter.Services
                 }
                 return 1;
             }
+        }
+
+        /// <summary>
+        /// Determines whether progress output should be shown for the given verbosity.
+        /// Quiet mode only shows page-level failures.
+        /// </summary>
+        public static bool ShouldPrintProgress(ExportProgressUpdate update, bool quiet)
+        {
+            return !quiet || update.Kind == ExportProgressKind.PageFailed;
+        }
+
+        /// <summary>
+        /// Checks whether an exception or one of its inner exceptions is a OneNote COM failure.
+        /// </summary>
+        public static bool IsOneNoteComFailure(Exception? exception)
+        {
+            for (var current = exception; current != null; current = current.InnerException)
+            {
+                if (current is COMException)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static int ListHierarchy(ExportService exportService, bool verbose)

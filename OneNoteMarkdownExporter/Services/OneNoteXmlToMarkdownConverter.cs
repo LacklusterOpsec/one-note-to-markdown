@@ -638,7 +638,7 @@ namespace OneNoteMarkdownExporter.Services
 
             try
             {
-                var fileName = ExportPathSanitizer.GetSafeAttachmentFileName(_assetsFolder, name, pageId, attachmentIndex);
+                var fileName = ExportPathSanitizer.GetSafeAttachmentFileName(_assetsFolder, name, GetAttachmentStableScope(pageId), attachmentIndex);
                 var linkPath = Path.Combine(_relativeAssetsPath, fileName);
                 var href = Path.IsPathFullyQualified(linkPath)
                     ? new Uri(linkPath).AbsoluteUri
@@ -652,6 +652,13 @@ namespace OneNoteMarkdownExporter.Services
             {
                 return $"<p><em>Attachment unavailable: {label} (could not copy the cached file)</em></p>";
             }
+        }
+
+        private string GetAttachmentStableScope(string pageId)
+        {
+            return string.IsNullOrEmpty(_pagePrefix)
+                ? pageId
+                : FormattableString.Invariant($"{pageId}\0{_pagePrefix}");
         }
 
         private string ProcessTable(XElement table)

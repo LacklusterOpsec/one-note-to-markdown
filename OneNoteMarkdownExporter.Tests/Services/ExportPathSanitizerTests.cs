@@ -381,6 +381,27 @@ public class ExportPathSanitizerTests
         }
     }
 
+    [Fact]
+    public void GetSafeMarkdownFilePath_WithCollisionSuffixAndCopy_AppendsBothDeterministically()
+    {
+        var folder = CreateTempExportPath();
+
+        var first = ExportPathSanitizer.GetSafeMarkdownFilePath(folder, "Notes", "page-id", copyCounter: 1, collisionSuffix: "_abcd1234");
+
+        Path.GetFileName(first).Should().Be("Notes_abcd1234 (1).md");
+        ExportPathSanitizer.GetSafeMarkdownFilePath(folder, "Notes", "page-id", copyCounter: 1, collisionSuffix: "_abcd1234").Should().Be(first);
+    }
+
+    [Fact]
+    public void GetSafeDirectoryPath_WithCollisionSuffix_AppendsSuffix()
+    {
+        var parent = CreateTempExportPath();
+
+        var path = ExportPathSanitizer.GetSafeDirectoryPath(parent, "Project Notes", "section-id", collisionSuffix: "_abcd1234");
+
+        Path.GetFileName(path).Should().Be("Project Notes_abcd1234");
+    }
+
     private static string CreateFolderPathOfLength(int length)
     {
         var root = Path.GetPathRoot(Path.GetTempPath())!;

@@ -629,7 +629,7 @@ public class ExportServiceTests
                 result.Success.Should().BeTrue(result.Error);
                 result.ExportedPages.Should().Be(3);
                 Directory.GetFiles(outputPath, "*.md", SearchOption.AllDirectories).Should().HaveCount(3 * run);
-                Directory.GetFiles(outputPath, "*.png", SearchOption.AllDirectories).Should().HaveCount(6);
+                Directory.GetFiles(outputPath, "*.png", SearchOption.AllDirectories).Should().HaveCount(6 * run);
             }
 
             foreach (var original in originals)
@@ -804,6 +804,283 @@ public class ExportServiceTests
         }
     }
 
+    [Fact]
+    public async Task ExportSelectedAsync_WithDuplicatePageNamesAndOverwrite_KeepsEveryPageAndImage()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new MutablePageSource();
+        source.PageXmlById["p1"] = CreatePageXml("First content", "AQID");
+        source.PageXmlById["p2"] = CreatePageXml("Second content", "BAUG");
+        var hierarchy = CreateHierarchy(
+            new OneNoteItem { Id = "p1", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true },
+            new OneNoteItem { Id = "p2", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true });
+        var service = new ExportService(source, new OneNoteXmlToMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = false, Overwrite = true, PreserveDates = false };
+
+        try
+        {
+            var result = await service.ExportSelectedAsync(hierarchy, options);
+
+            result.Success.Should().BeTrue(result.Error);
+            result.ExportedPages.Should().Be(2);
+            var markdownFiles = Directory.GetFiles(outputPath, "*.md", SearchOption.AllDirectories);
+            markdownFiles.Should().HaveCount(2);
+            markdownFiles.Select(Path.GetFileName).Should().OnlyHaveUniqueItems();
+            markdownFiles.Select(path => Path.GetFileName(path)).Should().OnlyContain(name => Regex.IsMatch(name!, "^Notes_[0-9a-f]{8}\\.md$"));
+
+            var byContent = markdownFiles.ToDictionary(path => File.ReadAllText(path), path => path);
+            var firstPath = byContent.Single(pair => pair.Key.Contains("First content")).Value;
+            var secondPath = byContent.Single(pair => pair.Key.Contains("Second content")).Value;
+            var firstImages = GetLinkedImagePaths(firstPath);
+            var secondImages = GetLinkedImagePaths(secondPath);
+            firstImages.Should().ContainSingle();
+            secondImages.Should().ContainSingle();
+            firstImages[0].Should().NotBe(secondImages[0]);
+            File.ReadAllBytes(firstImages[0]).Should().Equal(new byte[] { 1, 2, 3 });
+            File.ReadAllBytes(secondImages[0]).Should().Equal(new byte[] { 4, 5, 6 });
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportSelectedAsync_WithSanitizedAndCaseCollidingPageNames_KeepsEveryPage()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new MutablePageSource();
+        source.PageXmlById["c1"] = CreatePageXml("Slash page");
+        source.PageXmlById["c2"] = CreatePageXml("Dash page");
+        source.PageXmlById["c3"] = CreatePageXml("Upper page");
+        source.PageXmlById["c4"] = CreatePageXml("Lower page");
+        var hierarchy = CreateHierarchy(
+            new OneNoteItem { Id = "c1", Name = "a/b", Type = OneNoteItemType.Page, IsSelected = true },
+            new OneNoteItem { Id = "c2", Name = "a-b", Type = OneNoteItemType.Page, IsSelected = true },
+            new OneNoteItem { Id = "c3", Name = "NOTES", Type = OneNoteItemType.Page, IsSelected = true },
+            new OneNoteItem { Id = "c4", Name = "notes", Type = OneNoteItemType.Page, IsSelected = true });
+        var service = new ExportService(source, new OneNoteXmlToMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = false, Overwrite = true, PreserveDates = false };
+
+        try
+        {
+            var result = await service.ExportSelectedAsync(hierarchy, options);
+
+            result.Success.Should().BeTrue(result.Error);
+            var markdownFiles = Directory.GetFiles(outputPath, "*.md", SearchOption.AllDirectories);
+            markdownFiles.Should().HaveCount(4);
+            markdownFiles.Select(Path.GetFileName).Should().OnlyHaveUniqueItems();
+            var allContent = markdownFiles.Select(File.ReadAllText).ToList();
+            allContent.Should().ContainSingle(text => text.Contains("Slash page"));
+            allContent.Should().ContainSingle(text => text.Contains("Dash page"));
+            allContent.Should().ContainSingle(text => text.Contains("Upper page"));
+            allContent.Should().ContainSingle(text => text.Contains("Lower page"));
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportSelectedAsync_WithCollidingContainerNames_KeepsEverySection()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new MutablePageSource();
+        source.PageXmlById["p1"] = CreatePageXml("Section one page");
+        source.PageXmlById["p2"] = CreatePageXml("Section two page");
+        var notebook = new OneNoteItem
+        {
+            Id = "notebook",
+            Name = "Notebook",
+            Type = OneNoteItemType.Notebook,
+            IsSelected = true,
+            Children =
+            {
+                new OneNoteItem
+                {
+                    Id = "s1",
+                    Name = "a/b",
+                    Type = OneNoteItemType.Section,
+                    IsSelected = true,
+                    Children = { new OneNoteItem { Id = "p1", Name = "Page", Type = OneNoteItemType.Page, IsSelected = true } }
+                },
+                new OneNoteItem
+                {
+                    Id = "s2",
+                    Name = "a-b",
+                    Type = OneNoteItemType.Section,
+                    IsSelected = true,
+                    Children = { new OneNoteItem { Id = "p2", Name = "Page", Type = OneNoteItemType.Page, IsSelected = true } }
+                }
+            }
+        };
+        var service = new ExportService(source, new OneNoteXmlToMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = false, Overwrite = true, PreserveDates = false };
+
+        try
+        {
+            var result = await service.ExportSelectedAsync(new List<OneNoteItem> { notebook }, options);
+
+            result.Success.Should().BeTrue(result.Error);
+            var sectionFolders = Directory.GetDirectories(Path.Combine(outputPath, "Notebook"));
+            sectionFolders.Should().HaveCount(2);
+            sectionFolders.Select(Path.GetFileName).Should().OnlyHaveUniqueItems();
+            sectionFolders.Select(path => Path.GetFileName(path)).Should().OnlyContain(name => Regex.IsMatch(name!, "^a-b_[0-9a-f]{8}$"));
+            var contents = Directory.GetFiles(outputPath, "Page.md", SearchOption.AllDirectories).Select(File.ReadAllText).ToList();
+            contents.Should().ContainSingle(text => text.Contains("Section one page"));
+            contents.Should().ContainSingle(text => text.Contains("Section two page"));
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportSelectedAsync_WithDuplicatePageNamesInDifferentSections_ImageAssetsDoNotCollide()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new MutablePageSource();
+        source.PageXmlById["p1"] = CreatePageXml("First section", "AQID");
+        source.PageXmlById["p2"] = CreatePageXml("Second section", "BAUG");
+        var notebook = new OneNoteItem
+        {
+            Id = "notebook",
+            Name = "Notebook",
+            Type = OneNoteItemType.Notebook,
+            IsSelected = true,
+            Children =
+            {
+                new OneNoteItem
+                {
+                    Id = "s1",
+                    Name = "One",
+                    Type = OneNoteItemType.Section,
+                    IsSelected = true,
+                    Children = { new OneNoteItem { Id = "p1", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true } }
+                },
+                new OneNoteItem
+                {
+                    Id = "s2",
+                    Name = "Two",
+                    Type = OneNoteItemType.Section,
+                    IsSelected = true,
+                    Children = { new OneNoteItem { Id = "p2", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true } }
+                }
+            }
+        };
+        var service = new ExportService(source, new OneNoteXmlToMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = false, Overwrite = true, PreserveDates = false };
+
+        try
+        {
+            var result = await service.ExportSelectedAsync(new List<OneNoteItem> { notebook }, options);
+
+            result.Success.Should().BeTrue(result.Error);
+            var firstMarkdown = Path.Combine(outputPath, "Notebook", "One", "Notes.md");
+            var secondMarkdown = Path.Combine(outputPath, "Notebook", "Two", "Notes.md");
+            File.Exists(firstMarkdown).Should().BeTrue();
+            File.Exists(secondMarkdown).Should().BeTrue();
+            var firstImages = GetLinkedImagePaths(firstMarkdown);
+            var secondImages = GetLinkedImagePaths(secondMarkdown);
+            firstImages.Should().ContainSingle();
+            secondImages.Should().ContainSingle();
+            firstImages[0].Should().NotBe(secondImages[0]);
+            File.ReadAllBytes(firstImages[0]).Should().Equal(new byte[] { 1, 2, 3 });
+            File.ReadAllBytes(secondImages[0]).Should().Equal(new byte[] { 4, 5, 6 });
+            Directory.GetFiles(Path.Combine(outputPath, "_assets")).Should().HaveCount(2);
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    [Fact]
+    public async Task ExportSelectedAsync_WithOverwriteDisabled_NumberedCopiesKeepTheirOwnImages()
+    {
+        var outputPath = CreateTempExportPath();
+        var source = new MutablePageSource();
+        source.PageXmlById["p1"] = CreatePageXml("Original content", "AQID");
+        var hierarchy = CreateHierarchy(
+            new OneNoteItem { Id = "p1", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true });
+        var service = new ExportService(source, new OneNoteXmlToMarkdownConverter(), new PassthroughMarkdownLintService());
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = false, Overwrite = false, PreserveDates = false };
+
+        try
+        {
+            var firstResult = await service.ExportSelectedAsync(hierarchy, options);
+            firstResult.Success.Should().BeTrue(firstResult.Error);
+            var originalMarkdown = Path.Combine(outputPath, "Notebook", "Section", "Notes.md");
+            var originalImages = GetLinkedImagePaths(originalMarkdown);
+
+            source.PageXmlById["p1"] = CreatePageXml("Updated content", "BAUG");
+            var secondResult = await service.ExportSelectedAsync(hierarchy, options);
+            secondResult.Success.Should().BeTrue(secondResult.Error);
+            var copyMarkdown = Path.Combine(outputPath, "Notebook", "Section", "Notes (1).md");
+            File.Exists(copyMarkdown).Should().BeTrue();
+            var copyImages = GetLinkedImagePaths(copyMarkdown);
+
+            originalImages.Should().ContainSingle();
+            copyImages.Should().ContainSingle();
+            copyImages[0].Should().NotBe(originalImages[0]);
+            File.ReadAllBytes(originalImages[0]).Should().Equal(new byte[] { 1, 2, 3 });
+            File.ReadAllBytes(copyImages[0]).Should().Equal(new byte[] { 4, 5, 6 });
+            File.ReadAllText(originalMarkdown).Should().Contain("Original content");
+            File.ReadAllText(copyMarkdown).Should().Contain("Updated content");
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
+    private static List<OneNoteItem> CreateHierarchy(params OneNoteItem[] pages)
+    {
+        var section = new OneNoteItem
+        {
+            Id = "section",
+            Name = "Section",
+            Type = OneNoteItemType.Section,
+            IsSelected = true,
+            Children = new List<OneNoteItem>(pages)
+        };
+        var notebook = new OneNoteItem
+        {
+            Id = "notebook",
+            Name = "Notebook",
+            Type = OneNoteItemType.Notebook,
+            IsSelected = true,
+            Children = { section }
+        };
+        return new List<OneNoteItem> { notebook };
+    }
+
+    private static string CreatePageXml(string text, string? imageBase64 = null)
+    {
+        var image = imageBase64 == null
+            ? string.Empty
+            : $"<one:Image format=\"png\"><one:Data>{imageBase64}</one:Data></one:Image>";
+        return $"""
+            <one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote">
+                <one:Outline><one:OEChildren><one:OE>
+                    <one:T><![CDATA[{text}]]></one:T>{image}
+                </one:OE></one:OEChildren></one:Outline>
+            </one:Page>
+            """;
+    }
+
+    private static string[] GetLinkedImagePaths(string markdownFile)
+    {
+        var markdown = File.ReadAllText(markdownFile);
+        markdown.Should().NotContain("Image export failed");
+        var matches = Regex.Matches(markdown, @"!\[[^\]]*\]\(([^)]+)\)");
+        return matches.Select(match => Path.GetFullPath(Path.Combine(
+            Path.GetDirectoryName(markdownFile)!,
+            Uri.UnescapeDataString(match.Groups[1].Value).Replace('/', Path.DirectorySeparatorChar)))).ToArray();
+    }
+
     private const string PageWithImagesXml = """
         <one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote">
             <one:Image format="png"><one:Data>AQID</one:Data></one:Image>
@@ -946,6 +1223,26 @@ public class ExportServiceTests
         {
             RequestedPageIds.Add(pageId);
             return PageXml;
+        }
+
+        public string? GetBinaryPageContent(string pageId, string callbackId)
+        {
+            return null;
+        }
+    }
+
+    private sealed class MutablePageSource : IOneNoteExportSource
+    {
+        public Dictionary<string, string> PageXmlById { get; } = new();
+
+        public List<OneNoteItem> GetNotebookHierarchy()
+        {
+            return new List<OneNoteItem>();
+        }
+
+        public string GetPageContent(string pageId)
+        {
+            return PageXmlById[pageId];
         }
 
         public string? GetBinaryPageContent(string pageId, string callbackId)

@@ -167,8 +167,8 @@ namespace OneNoteMarkdownExporter.Services
             // Create a binary content fetcher for images that aren't embedded
             BinaryContentFetcher binaryFetcher = (callbackId) => _oneNoteService.GetBinaryPageContent(pageId, callbackId);
             
-            // Use a shortened hash of the pageId as prefix to avoid collisions (pageId is a GUID-like string)
-            var pagePrefix = pageId.Length > 8 ? pageId.Substring(0, 8) : pageId;
+            // Use a stable hash of the pageId as prefix to avoid collisions between pages.
+            var pagePrefix = ExportPathSanitizer.GetStableHash(pageId.Length > 0 ? pageId : "page");
             var outputPath = string.IsNullOrWhiteSpace(options.OutputPath)
                 ? ExportOptions.GetDefaultOutputPath()
                 : options.OutputPath;
@@ -542,6 +542,7 @@ namespace OneNoteMarkdownExporter.Services
             Directory.CreateDirectory(pageContext.MarkdownFolderPath);
 
             var finalMdPath = pageContext.MarkdownFilePath;
+            var copyCounter = 0;
 
             // Handle file existence based on overwrite setting
             if (File.Exists(finalMdPath))
@@ -556,11 +557,10 @@ namespace OneNoteMarkdownExporter.Services
                 else
                 {
                     // Find a unique filename
-                    int counter = 1;
                     while (File.Exists(finalMdPath))
                     {
-                        finalMdPath = ExportPathSanitizer.GetSafeMarkdownFilePath(pageContext.MarkdownFolderPath, page.Name, page.Id, counter);
-                        counter++;
+                        copyCounter++;
+                        finalMdPath = ExportPathSanitizer.GetSafeMarkdownFilePath(pageContext.MarkdownFolderPath, page.Name, page.Id, copyCounter);
                     }
                 }
             }
@@ -576,8 +576,9 @@ namespace OneNoteMarkdownExporter.Services
                 BinaryContentFetcher binaryFetcher = (callbackId) => _oneNoteService.GetBinaryPageContent(page.Id, callbackId);
 
                 // Convert XML directly to Markdown (no Publish API needed)
-                // Use page name as prefix to avoid image filename collisions across pages
-                var markdown = _xmlConverter.Convert(pageXml, pageContext.AssetsFolderPath, pageContext.RelativeAssetsPath, binaryFetcher, page.Name);
+                // The prefix combines the page name, a stable page ID hash, and the copy number
+                // so same-named pages and numbered copies never share asset files.
+                var markdown = _xmlConverter.Convert(pageXml, pageContext.AssetsFolderPath, pageContext.RelativeAssetsPath, binaryFetcher, BuildAssetPrefix(page, copyCounter));
 
                 if (options.DateMetadataMode == DateMetadataMode.Yaml)
                 {
@@ -632,6 +633,15 @@ namespace OneNoteMarkdownExporter.Services
                 result.Failures.Add(failureDetails);
                 Report(progress, ExportProgressKind.PageFailed, $"  Error exporting '{page.Name}': {ex.Message}", result, page, finalMdPath, failureDetails);
             }
+        }
+
+        private static string BuildAssetPrefix(OneNoteItem page, int copyCounter)
+        {
+            var stableInput = string.IsNullOrWhiteSpace(page.Id) ? page.Name : page.Id;
+            var prefix = $"{page.Name}_{ExportPathSanitizer.GetStableHash(stableInput)}";
+            return copyCounter > 0
+                ? FormattableString.Invariant($"{prefix}_{copyCounter}")
+                : prefix;
         }
 
         private static void ValidateAssetsFolderPath(string assetsFolderPath)

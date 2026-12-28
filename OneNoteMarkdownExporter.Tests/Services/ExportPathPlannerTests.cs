@@ -188,6 +188,60 @@ public class ExportPathPlannerTests
         act.Should().Throw<PathTooLongException>().WithMessage("*even with compact names*Choose a shorter output folder*");
     }
 
+    [Fact]
+    public void ValidatePaths_WithCollidingSiblingPages_AssignsStableDistinctNames()
+    {
+        var outputPath = CreateTempExportPath();
+        var firstPage = new OneNoteItem { Id = "first-page-id", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true };
+        var secondPage = new OneNoteItem { Id = "second-page-id", Name = "Notes", Type = OneNoteItemType.Page, IsSelected = true };
+        var section = new OneNoteItem { Id = "section-id", Name = "Section", Type = OneNoteItemType.Section, IsSelected = true, Children = { firstPage, secondPage } };
+        var notebook = new OneNoteItem { Id = "notebook-id", Name = "Notebook", Type = OneNoteItemType.Notebook, IsSelected = true, Children = { section } };
+        var planner = new ExportPathPlanner(outputPath, new ExportOptions { Overwrite = true });
+        planner.ValidatePaths(new[] { notebook });
+        var sectionFolder = planner.GetContainerFolderPath(planner.GetContainerFolderPath(outputPath, notebook), section);
+        var assetsFolder = planner.GetCentralizedAssetsFolderPath();
+
+        var firstPath = planner.CreatePageContext(firstPage, sectionFolder, assetsFolder).MarkdownFilePath;
+        var secondPath = planner.CreatePageContext(secondPage, sectionFolder, assetsFolder).MarkdownFilePath;
+
+        Path.GetFileName(firstPath).Should().MatchRegex("^Notes_[0-9a-f]{8}\\.md$");
+        Path.GetFileName(secondPath).Should().MatchRegex("^Notes_[0-9a-f]{8}\\.md$");
+        firstPath.Should().NotBe(secondPath);
+
+        secondPage.IsSelected = false;
+        var partialPlanner = new ExportPathPlanner(outputPath, new ExportOptions { Overwrite = true });
+        partialPlanner.ValidatePaths(new[] { notebook });
+        var partialSectionFolder = partialPlanner.GetContainerFolderPath(partialPlanner.GetContainerFolderPath(outputPath, notebook), section);
+        partialPlanner.CreatePageContext(firstPage, partialSectionFolder, partialPlanner.GetCentralizedAssetsFolderPath())
+            .MarkdownFilePath.Should().Be(firstPath);
+    }
+
+    [Fact]
+    public void ValidatePaths_WithCaseAndSanitizedCollisions_AssignsDistinctNames()
+    {
+        var outputPath = CreateTempExportPath();
+        var first = new OneNoteItem { Id = "first", Name = "a/b", Type = OneNoteItemType.Page, IsSelected = true };
+        var second = new OneNoteItem { Id = "second", Name = "a-b", Type = OneNoteItemType.Page, IsSelected = true };
+        var third = new OneNoteItem { Id = "third", Name = "NOTES", Type = OneNoteItemType.Page, IsSelected = true };
+        var fourth = new OneNoteItem { Id = "fourth", Name = "notes", Type = OneNoteItemType.Page, IsSelected = true };
+        var section = new OneNoteItem { Id = "section-id", Name = "Section", Type = OneNoteItemType.Section, IsSelected = true, Children = { first, second, third, fourth } };
+        var notebook = new OneNoteItem { Id = "notebook-id", Name = "Notebook", Type = OneNoteItemType.Notebook, IsSelected = true, Children = { section } };
+        var planner = new ExportPathPlanner(outputPath, new ExportOptions { Overwrite = true });
+        planner.ValidatePaths(new[] { notebook });
+        var sectionFolder = planner.GetContainerFolderPath(planner.GetContainerFolderPath(outputPath, notebook), section);
+        var assetsFolder = planner.GetCentralizedAssetsFolderPath();
+
+        var paths = new[] { first, second, third, fourth }
+            .Select(page => planner.CreatePageContext(page, sectionFolder, assetsFolder).MarkdownFilePath)
+            .ToArray();
+
+        paths.Should().OnlyHaveUniqueItems();
+        Path.GetFileName(paths[0]).Should().MatchRegex("^a-b_[0-9a-f]{8}\\.md$");
+        Path.GetFileName(paths[1]).Should().MatchRegex("^a-b_[0-9a-f]{8}\\.md$");
+        Path.GetFileName(paths[2]).Should().MatchRegex("^NOTES_[0-9a-f]{8}\\.md$");
+        Path.GetFileName(paths[3]).Should().MatchRegex("^notes_[0-9a-f]{8}\\.md$");
+    }
+
     private static string CreateFolderPathOfLength(int length)
     {
         var root = Path.GetPathRoot(Path.GetTempPath())!;

@@ -52,20 +52,31 @@ namespace OneNoteMarkdownExporter.Services
             return Math.Min(SanitizeComponent(name).Length, HashLength);
         }
 
-        public static string GetSafeDirectoryPath(string parentPath, string? componentName, string? stableId = null, string fallbackName = DefaultFallbackName, int reservedPathLength = 0)
+        public static string GetSafeDirectoryPath(string parentPath, string? componentName, string? stableId = null, string fallbackName = DefaultFallbackName, int reservedPathLength = 0, string? collisionSuffix = null)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(reservedPathLength);
 
             var component = SanitizeComponent(componentName, fallbackName, stableId);
-            var safeComponent = FitComponentToPath(parentPath, component, string.Empty, stableId ?? componentName ?? fallbackName, MaxWin32DirectoryPathLength - reservedPathLength);
+            if (!string.IsNullOrEmpty(collisionSuffix))
+            {
+                component = $"{component}{collisionSuffix}";
+            }
+
+            var stableInput = $"{stableId ?? componentName ?? fallbackName}{collisionSuffix ?? string.Empty}";
+            var safeComponent = FitComponentToPath(parentPath, component, string.Empty, stableInput, MaxWin32DirectoryPathLength - reservedPathLength);
 
             return Path.Combine(parentPath, safeComponent);
         }
 
-        public static string GetSafeMarkdownFilePath(string folderPath, string? pageName, string? pageId = null, int copyCounter = 0)
+        public static string GetSafeMarkdownFilePath(string folderPath, string? pageName, string? pageId = null, int copyCounter = 0, string? collisionSuffix = null)
         {
             var stem = SanitizeComponent(pageName, DefaultFallbackName, pageId);
-            var stableInput = pageId ?? pageName ?? DefaultFallbackName;
+            if (!string.IsNullOrEmpty(collisionSuffix))
+            {
+                stem = $"{stem}{collisionSuffix}";
+            }
+
+            var stableInput = $"{pageId ?? pageName ?? DefaultFallbackName}{collisionSuffix ?? string.Empty}";
             if (copyCounter > 0)
             {
                 stem = $"{stem} ({copyCounter})";
@@ -323,7 +334,7 @@ namespace OneNoteMarkdownExporter.Services
             return $"{prefix}{suffix}{extension}";
         }
 
-        private static string GetStableHash(string stableInput)
+        internal static string GetStableHash(string stableInput)
         {
             var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(stableInput));
             return string.Concat(bytes.Take(HashLength / 2).Select(value => value.ToString("x2")));

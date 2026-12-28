@@ -21,6 +21,7 @@ public class YamlFrontMatterServiceTests
 
         var result = service.AddFrontMatter("# Page Title\n\nBody", page);
 
+        result.Should().NotContain("\r");
         result.Replace("\r\n", "\n").Should().StartWith("""
             ---
             created: "2024-01-15 10:30 UTC"

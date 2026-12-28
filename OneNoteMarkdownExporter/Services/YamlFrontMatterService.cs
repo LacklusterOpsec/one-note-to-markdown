@@ -20,20 +20,19 @@ namespace OneNoteMarkdownExporter.Services
             }
 
             var builder = new StringBuilder();
-            builder.AppendLine("---");
+            builder.Append("---\n");
 
             if (page.CreatedTime.HasValue)
             {
-                builder.AppendLine($"created: {FormatDate(page.CreatedTime.Value)}");
+                builder.Append($"created: {FormatDate(page.CreatedTime.Value)}\n");
             }
 
             if (page.LastModifiedTime.HasValue)
             {
-                builder.AppendLine($"updated: {FormatDate(page.LastModifiedTime.Value)}");
+                builder.Append($"updated: {FormatDate(page.LastModifiedTime.Value)}\n");
             }
 
-            builder.AppendLine("---");
-            builder.AppendLine();
+            builder.Append("---\n\n");
             builder.Append(markdown);
 
             return builder.ToString();

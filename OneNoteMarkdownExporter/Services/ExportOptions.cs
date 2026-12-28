@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace OneNoteMarkdownExporter.Services
@@ -115,9 +116,44 @@ namespace OneNoteMarkdownExporter.Services
         /// </summary>
         public static string GetDefaultOutputPath()
         {
-            string downloadsPath = System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile);
-            return System.IO.Path.Combine(downloadsPath, "Downloads", "OneNoteExport");
+            var downloadsPath = TryGetDownloadsFolderPath()
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            return Path.Combine(downloadsPath, "OneNoteExport");
         }
+
+        private static string? TryGetDownloadsFolderPath()
+        {
+            var pathPointer = IntPtr.Zero;
+            try
+            {
+                var downloadsFolderId = new Guid("374DE290-123F-4565-9164-39C4925E467B");
+                var result = SHGetKnownFolderPath(ref downloadsFolderId, 0, IntPtr.Zero, out pathPointer);
+                if (result == 0 && pathPointer != IntPtr.Zero)
+                {
+                    var path = Marshal.PtrToStringUni(pathPointer);
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        return path;
+                    }
+                }
+            }
+            catch
+            {
+                // Fall back to the user profile Downloads folder on older or restricted systems.
+            }
+            finally
+            {
+                if (pathPointer != IntPtr.Zero)
+                {
+                    Marshal.FreeCoTaskMem(pathPointer);
+                }
+            }
+
+            return null;
+        }
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderPath(ref Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
 
         /// <summary>
         /// Checks if any selection criteria is specified.

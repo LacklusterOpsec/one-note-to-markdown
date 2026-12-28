@@ -84,16 +84,14 @@ namespace OneNoteMarkdownExporter
         {
             try
             {
-                var downloadsPath = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                downloadsPath = Path.Combine(downloadsPath, "Downloads", "OneNoteExport");
-
-                if (!Directory.Exists(downloadsPath))
+                var outputPath = ExportOptions.GetDefaultOutputPath();
+                if (!Directory.Exists(outputPath))
                 {
-                    Directory.CreateDirectory(downloadsPath);
+                    Directory.CreateDirectory(outputPath);
                 }
 
-                OutputPathBox.Text = downloadsPath;
-                AssetsPathBox.Text = AssetPathResolver.GetDefaultAssetsFolderPath(downloadsPath);
+                OutputPathBox.Text = outputPath;
+                AssetsPathBox.Text = AssetPathResolver.GetDefaultAssetsFolderPath(outputPath);
             }
             catch (Exception ex)
             {

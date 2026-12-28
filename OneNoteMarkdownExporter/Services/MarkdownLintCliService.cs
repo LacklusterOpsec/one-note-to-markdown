@@ -16,13 +16,21 @@ namespace OneNoteMarkdownExporter.Services
         private readonly string _nodeExePath;
         private readonly string _markdownLintPath;
         private readonly string _configPath;
+        private readonly TimeSpan _processTimeout;
         private bool _isAvailable;
+        private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromSeconds(60);
 
         public bool IsAvailable => _isAvailable;
         public string UnavailableReason { get; private set; } = "";
 
-        public MarkdownLintCliService(string? resourcesDirectory = null)
+        public MarkdownLintCliService(string? resourcesDirectory = null, TimeSpan? processTimeout = null)
         {
+            _processTimeout = processTimeout ?? DefaultProcessTimeout;
+            if (_processTimeout <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(processTimeout), "Lint timeout must be greater than zero.");
+            }
+
             var resourcesDir = resourcesDirectory ?? Path.Combine(AppContext.BaseDirectory, "resources");
 
             _nodeExePath = Path.Combine(resourcesDir, "node.exe");
@@ -75,8 +83,9 @@ namespace OneNoteMarkdownExporter.Services
         /// </summary>
         /// <param name="filePath">Path to the markdown file to lint.</param>
         /// <param name="configPath">Optional path to a custom JSON configuration file.</param>
+        /// <param name="cancellationToken">Cancels the linter process.</param>
         /// <returns>Result containing success status and any output messages.</returns>
-        public async Task<LintResult> LintFileAsync(string filePath, string? configPath = null)
+        public async Task<LintResult> LintFileAsync(string filePath, string? configPath = null, CancellationToken cancellationToken = default)
         {
             if (!_isAvailable)
             {
@@ -93,6 +102,15 @@ namespace OneNoteMarkdownExporter.Services
                 {
                     Success = false,
                     ErrorMessage = $"File not found: {filePath}"
+                };
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new LintResult
+                {
+                    Success = false,
+                    ErrorMessage = "Markdown linting was cancelled."
                 };
             }
 
@@ -128,10 +146,48 @@ namespace OneNoteMarkdownExporter.Services
                 process.Start();
                 var outputTask = process.StandardOutput.ReadToEndAsync();
                 var errorTask = process.StandardError.ReadToEndAsync();
-                await process.WaitForExitAsync();
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(_processTimeout);
 
-                var output = await outputTask;
-                var error = await errorTask;
+                try
+                {
+                    await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    TryKillProcess(process);
+                    try
+                    {
+                        await process.WaitForExitAsync(CancellationToken.None)
+                            .WaitAsync(TimeSpan.FromSeconds(5))
+                            .ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Ignore cleanup failures after timeout or cancellation.
+                    }
+
+                    ObserveTaskCompletion(outputTask);
+                    ObserveTaskCompletion(errorTask);
+
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        return new LintResult
+                        {
+                            Success = false,
+                            ErrorMessage = "Markdown linting was cancelled."
+                        };
+                    }
+
+                    return new LintResult
+                    {
+                        Success = false,
+                        ErrorMessage = $"markdownlint-cli2 timed out after {_processTimeout.TotalSeconds:0.###} seconds."
+                    };
+                }
+
+                var output = await outputTask.ConfigureAwait(false);
+                var error = await errorTask.ConfigureAwait(false);
 
                 // Exit code 0 = success, 1 = lint errors found (but --fix applied what it could)
                 // Exit code 2 = execution or configuration error
@@ -174,12 +230,36 @@ namespace OneNoteMarkdownExporter.Services
             }
         }
 
+        private static void TryKillProcess(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+                // The process may have exited between the check and the kill call.
+            }
+        }
+
+        private static void ObserveTaskCompletion(Task task)
+        {
+            _ = task.ContinueWith(
+                static completed => _ = completed.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
         /// <summary>
         /// Lints markdown content (not a file) by writing to a temp file, linting, and reading back.
         /// </summary>
         /// <param name="markdown">The markdown content to lint.</param>
         /// <returns>The linted markdown content.</returns>
-        public async Task<LintResult> LintContentAsync(string markdown, string? configPath = null)
+        public async Task<LintResult> LintContentAsync(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
         {
             if (!_isAvailable)
             {
@@ -191,17 +271,27 @@ namespace OneNoteMarkdownExporter.Services
                 };
             }
 
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return new LintResult
+                {
+                    Success = false,
+                    Content = markdown,
+                    ErrorMessage = "Markdown linting was cancelled."
+                };
+            }
+
             var tempFile = Path.Combine(Path.GetTempPath(), $"mdlint_{Guid.NewGuid():N}.md");
 
             try
             {
-                await File.WriteAllTextAsync(tempFile, markdown, new UTF8Encoding(false));
+                await File.WriteAllTextAsync(tempFile, markdown, new UTF8Encoding(false)).ConfigureAwait(false);
 
-                var result = await LintFileAsync(tempFile, configPath);
+                var result = await LintFileAsync(tempFile, configPath, cancellationToken).ConfigureAwait(false);
 
                 if (result.Success)
                 {
-                    result.Content = await File.ReadAllTextAsync(tempFile);
+                    result.Content = await File.ReadAllTextAsync(tempFile).ConfigureAwait(false);
                 }
                 else
                 {
@@ -265,9 +355,9 @@ namespace OneNoteMarkdownExporter.Services
         /// <summary>
         /// Synchronous version of LintContentAsync for compatibility.
         /// </summary>
-        public LintResult LintContent(string markdown, string? configPath = null)
+        public LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
         {
-            return LintContentAsync(markdown, configPath).GetAwaiter().GetResult();
+            return LintContentAsync(markdown, configPath, cancellationToken).GetAwaiter().GetResult();
         }
     }
 

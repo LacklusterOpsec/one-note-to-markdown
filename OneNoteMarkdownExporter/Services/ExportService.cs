@@ -47,7 +47,7 @@ namespace OneNoteMarkdownExporter.Services
     {
         bool IsAvailable { get; }
         string UnavailableReason { get; }
-        LintResult LintContent(string markdown, string? configPath = null);
+        LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default);
     }
 
     /// <summary>
@@ -617,7 +617,12 @@ namespace OneNoteMarkdownExporter.Services
                 {
                     try
                     {
-                        var lintResult = _cliLinter.LintContent(markdown, options.LintConfigPath);
+                        var lintResult = _cliLinter.LintContent(markdown, options.LintConfigPath, token);
+                        if (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
                         if (lintResult.Success)
                         {
                             markdown = lintResult.Content;
@@ -637,6 +642,11 @@ namespace OneNoteMarkdownExporter.Services
                     }
                     catch (Exception lintEx)
                     {
+                        if (token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
                         var warning = $"Warning: Markdown linting failed for '{page.Name}': {lintEx.Message}";
                         result.Warnings.Add(warning);
                         Report(progress, ExportProgressKind.Warning, warning, result, page, finalMdPath);

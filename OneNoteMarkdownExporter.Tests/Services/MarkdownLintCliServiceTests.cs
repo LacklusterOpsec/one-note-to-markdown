@@ -245,6 +245,32 @@ namespace OneNoteMarkdownExporter.Tests.Services
             result.Content.Should().Be("| Long | Longer |\n| ---- | ------ |\n| a | b |\n");
         }
 
+        [Fact]
+        public void LintContent_WhenCancelledBeforeStart_ReturnsFailureWithoutRunningLinter()
+        {
+            var service = new MarkdownLintCliService();
+            var markdown = "# Test";
+
+            var result = service.LintContent(markdown, cancellationToken: new CancellationToken(canceled: true));
+
+            result.Success.Should().BeFalse();
+            result.Content.Should().Be(markdown);
+            result.ErrorMessage.Should().Contain("cancelled");
+        }
+
+        [Fact]
+        public void LintContent_WhenLinterExceedsTimeout_ReturnsTimedOutFailure()
+        {
+            var service = new MarkdownLintCliService(processTimeout: TimeSpan.FromMilliseconds(1));
+            var markdown = "# Test";
+
+            var result = service.LintContent(markdown);
+
+            result.Success.Should().BeFalse();
+            result.Content.Should().Be(markdown);
+            result.ErrorMessage.Should().Contain("timed out");
+        }
+
         private static string GetResourcesPath()
         {
             return Path.Combine(AppContext.BaseDirectory, "resources");

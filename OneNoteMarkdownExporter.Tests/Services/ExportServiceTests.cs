@@ -1150,6 +1150,30 @@ public class ExportServiceTests
         }
     }
 
+    [Fact]
+    public async Task ExportSelectedAsync_WhenCancelledDuringLinting_DoesNotWritePage()
+    {
+        var outputPath = CreateTempExportPath();
+        using var cts = new CancellationTokenSource();
+        var service = new ExportService(
+            new FakeOneNoteExportSource(),
+            new RecordingMarkdownConverter(),
+            new CancellingMarkdownLintService(cts));
+        var options = new ExportOptions { OutputPath = outputPath, ApplyLinting = true, PreserveDates = false, Overwrite = true };
+
+        try
+        {
+            var result = await service.ExportSelectedAsync(CreateSelectedHierarchy(), options, cancellationToken: cts.Token);
+
+            result.ExportedPages.Should().Be(0);
+            Directory.GetFiles(outputPath, "*.md", SearchOption.AllDirectories).Should().BeEmpty();
+        }
+        finally
+        {
+            if (Directory.Exists(outputPath)) Directory.Delete(outputPath, true);
+        }
+    }
+
     private static List<OneNoteItem> CreateUnselectedHierarchy()
     {
         var hierarchy = CreateSelectedHierarchy();
@@ -1426,7 +1450,7 @@ public class ExportServiceTests
         public bool IsAvailable => true;
         public string UnavailableReason => string.Empty;
 
-        public LintResult LintContent(string markdown, string? configPath = null)
+        public LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
         {
             return new LintResult { Success = true, Content = markdown };
         }
@@ -1439,7 +1463,7 @@ public class ExportServiceTests
         public List<string> Inputs { get; } = new();
         public List<string?> ConfigPaths { get; } = new();
 
-        public LintResult LintContent(string markdown, string? configPath = null)
+        public LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
         {
             Inputs.Add(markdown);
             ConfigPaths.Add(configPath);
@@ -1454,10 +1478,22 @@ public class ExportServiceTests
         public LintResult Result { get; init; } = new() { Success = true };
         public int Calls { get; private set; }
 
-        public LintResult LintContent(string markdown, string? configPath = null)
+        public LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
         {
             Calls++;
             return Result;
+        }
+    }
+
+    private sealed class CancellingMarkdownLintService(CancellationTokenSource cancellationTokenSource) : IMarkdownLintService
+    {
+        public bool IsAvailable => true;
+        public string UnavailableReason => string.Empty;
+
+        public LintResult LintContent(string markdown, string? configPath = null, CancellationToken cancellationToken = default)
+        {
+            cancellationTokenSource.Cancel();
+            return new LintResult { Success = true, Content = markdown };
         }
     }
 

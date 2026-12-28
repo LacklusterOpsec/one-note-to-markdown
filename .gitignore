@@ -5,5 +5,8 @@ obj/
 
 local/
 
+# Local Serena project memory and cache
+.serena/
+
 # Build-only dependencies for updating the bundled markdownlint-cli2 runtime
 node_modules/

@@ -246,6 +246,17 @@ namespace OneNoteMarkdownExporter.Tests.Services
         }
 
         [Fact]
+        public void LintContent_ShouldPreserveTabsInsideCodeBlocks()
+        {
+            var markdown = "```\n\tindented with tab\n```\n";
+
+            var result = new MarkdownLintCliService().LintContent(markdown);
+
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            result.Content.Should().Contain("\tindented with tab");
+        }
+
+        [Fact]
         public void LintContent_WhenCancelledBeforeStart_ReturnsFailureWithoutRunningLinter()
         {
             var service = new MarkdownLintCliService();

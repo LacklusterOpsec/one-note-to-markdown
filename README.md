@@ -283,6 +283,7 @@ Only JSON rule configuration is supported. YAML, TOML, JavaScript configuration,
   "MD024": false,
   "MD018": false,
   "MD036": false,
+  "MD010": { "code_blocks": false },
   "MD049": false,
   "MD059": false,
   "MD041": false,
@@ -290,7 +291,7 @@ Only JSON rule configuration is supported. YAML, TOML, JavaScript configuration,
 }
 ```
 
-MD060 uses compact table spacing so the bundled linter can automatically fix inconsistent padding without requiring aligned columns.
+MD060 uses compact table spacing so the bundled linter can automatically fix inconsistent padding without requiring aligned columns. MD010 still fixes hard tabs in prose, but leaves tabs inside code blocks untouched so exported code samples keep their original indentation.
 
 | Rule | What It Does | Why It's Disabled |
 |------|--------------|-------------------|

@@ -292,7 +292,7 @@ namespace OneNoteMarkdownExporter.Services
             // Process images
             foreach (var image in oe.Elements(_ns + "Image"))
             {
-                content.Append(ProcessImageToHtml(image));
+                content.Append(TryBuildImageHtml(image));
             }
 
             var textContent = content.ToString();
@@ -548,6 +548,11 @@ namespace OneNoteMarkdownExporter.Services
 
         private string ProcessImageToHtml(XElement image)
         {
+            return $"<p>{TryBuildImageHtml(image)}</p>";
+        }
+
+        private string TryBuildImageHtml(XElement image)
+        {
             try
             {
                 string? base64Data = null;
@@ -576,24 +581,16 @@ namespace OneNoteMarkdownExporter.Services
                     var callbackId = image.Attribute("callbackID")?.Value;
                     var objectId = image.Attribute("objectID")?.Value;
                     var info = $"callbackID={callbackId ?? "none"}, objectID={objectId ?? "none"}";
-                    return $"<p><em>[Image - no embedded data, could not fetch binary content. {System.Net.WebUtility.HtmlEncode(info)}]</em></p>";
+                    return $"<em>[Image - no embedded data, could not fetch binary content. {System.Net.WebUtility.HtmlEncode(info)}]</em>";
                 }
                 
                 // Remove any whitespace from base64
                 base64Data = Regex.Replace(base64Data, @"\s+", "");
+                var imageBytes = System.Convert.FromBase64String(base64Data);
 
-                // Determine format
-                var format = image.Attribute("format")?.Value?.ToLower() ?? "png";
-                var extension = format switch
-                {
-                    "png" => ".png",
-                    "jpg" or "jpeg" => ".jpg",
-                    "gif" => ".gif",
-                    "bmp" => ".bmp",
-                    "emf" => ".png", // Convert EMF reference to PNG
-                    "wmf" => ".png", // Convert WMF reference to PNG
-                    _ => ".png"
-                };
+                // Determine format from the declared OneNote format or the actual bytes
+                var format = image.Attribute("format")?.Value;
+                var extension = GetImageExtension(format, imageBytes);
 
                 // Generate unique filename with page prefix to avoid collisions across pages
                 _imageCounter++;
@@ -607,17 +604,87 @@ namespace OneNoteMarkdownExporter.Services
                 }
 
                 // Decode and save
-                var imageBytes = System.Convert.FromBase64String(base64Data);
                 File.WriteAllBytes(filePath, imageBytes);
 
                 // Return HTML img tag
-                var relativePath = $"{_relativeAssetsPath}/{fileName}".Replace("\\", "/");
-                return $"<p><img src=\"{relativePath}\" alt=\"image\" /></p>";
+                var relativePath = BuildAssetHref(_relativeAssetsPath, fileName);
+                return $"<img src=\"{System.Net.WebUtility.HtmlEncode(relativePath)}\" alt=\"image\" />";
             }
             catch (Exception ex)
             {
-                return $"<p><em>[Image export failed: {System.Net.WebUtility.HtmlEncode(ex.Message)}]</em></p>";
+                return $"<em>[Image export failed: {System.Net.WebUtility.HtmlEncode(ex.Message)}]</em>";
             }
+        }
+
+        private static string GetImageExtension(string? format, byte[] imageBytes)
+        {
+            var extension = format?.Trim().ToLowerInvariant() switch
+            {
+                "png" => ".png",
+                "jpg" or "jpeg" => ".jpg",
+                "gif" => ".gif",
+                "bmp" => ".bmp",
+                "tif" or "tiff" => ".tif",
+                "emf" => ".emf",
+                "wmf" => ".wmf",
+                _ => null
+            };
+
+            return extension ?? DetectImageExtension(imageBytes) ?? ".bin";
+        }
+
+        private static string? DetectImageExtension(byte[] imageBytes)
+        {
+            if (imageBytes.Length >= 4 && imageBytes[0] == 0x89 && imageBytes[1] == 0x50 && imageBytes[2] == 0x4E && imageBytes[3] == 0x47)
+            {
+                return ".png";
+            }
+
+            if (imageBytes.Length >= 3 && imageBytes[0] == 0xFF && imageBytes[1] == 0xD8 && imageBytes[2] == 0xFF)
+            {
+                return ".jpg";
+            }
+
+            if (imageBytes.Length >= 4 && imageBytes[0] == 0x47 && imageBytes[1] == 0x49 && imageBytes[2] == 0x46 && imageBytes[3] == 0x38)
+            {
+                return ".gif";
+            }
+
+            if (imageBytes.Length >= 2 && imageBytes[0] == 0x42 && imageBytes[1] == 0x4D)
+            {
+                return ".bmp";
+            }
+
+            if (imageBytes.Length >= 4 && ((imageBytes[0] == 0x49 && imageBytes[1] == 0x49 && imageBytes[2] == 0x2A && imageBytes[3] == 0x00)
+                || (imageBytes[0] == 0x4D && imageBytes[1] == 0x4D && imageBytes[2] == 0x00 && imageBytes[3] == 0x2A)))
+            {
+                return ".tif";
+            }
+
+            if (imageBytes.Length >= 44 && imageBytes[0] == 0x01 && imageBytes[1] == 0x00 && imageBytes[2] == 0x00 && imageBytes[3] == 0x00
+                && imageBytes[40] == 0x20 && imageBytes[41] == 0x45 && imageBytes[42] == 0x4D && imageBytes[43] == 0x46)
+            {
+                return ".emf";
+            }
+
+            if (imageBytes.Length >= 4 && ((imageBytes[0] == 0xD7 && imageBytes[1] == 0xCD && imageBytes[2] == 0xC6 && imageBytes[3] == 0x9A)
+                || (imageBytes[0] == 0x01 && imageBytes[1] == 0x00 && imageBytes[2] == 0x09 && imageBytes[3] == 0x00)))
+            {
+                return ".wmf";
+            }
+
+            return null;
+        }
+
+        private static string BuildAssetHref(string relativeAssetsPath, string fileName)
+        {
+            var linkPath = Path.Combine(relativeAssetsPath, fileName);
+            if (Path.IsPathFullyQualified(linkPath))
+            {
+                return new Uri(linkPath).AbsoluteUri;
+            }
+
+            return string.Join("/", linkPath.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
         }
 
         private string ProcessAttachmentToHtml(XElement attachment, string pageId, int attachmentIndex)
@@ -639,10 +706,7 @@ namespace OneNoteMarkdownExporter.Services
             try
             {
                 var fileName = ExportPathSanitizer.GetSafeAttachmentFileName(_assetsFolder, name, GetAttachmentStableScope(pageId), attachmentIndex);
-                var linkPath = Path.Combine(_relativeAssetsPath, fileName);
-                var href = Path.IsPathFullyQualified(linkPath)
-                    ? new Uri(linkPath).AbsoluteUri
-                    : string.Join("/", linkPath.Replace('\\', '/').Split('/').Select(Uri.EscapeDataString));
+                var href = BuildAssetHref(_relativeAssetsPath, fileName);
 
                 Directory.CreateDirectory(_assetsFolder);
                 File.Copy(cachePath, Path.Combine(_assetsFolder, fileName), overwrite: true);
@@ -695,20 +759,58 @@ namespace OneNoteMarkdownExporter.Services
             if (oeChildren == null) return "";
 
             var parts = new List<string>();
+            CollectCellContent(oeChildren, parts);
+            return string.Join("<br/>", parts);
+        }
+
+        private void CollectCellContent(XElement oeChildren, List<string> parts)
+        {
             foreach (var oe in oeChildren.Elements(_ns + "OE"))
             {
-                var text = new StringBuilder();
-                foreach (var t in oe.Elements(_ns + "T"))
+                var content = new StringBuilder();
+                foreach (var element in oe.Elements())
                 {
-                    text.Append(ProcessTextElement(t, inTable: true));
+                    if (element.Name == _ns + "T")
+                    {
+                        content.Append(ProcessTextElement(element, inTable: true));
+                    }
+                    else if (element.Name == _ns + "Image")
+                    {
+                        content.Append(TryBuildImageHtml(element));
+                    }
+                    else if (element.Name == _ns + "Table")
+                    {
+                        content.Append(FlattenNestedTable(element));
+                    }
                 }
-                if (text.Length > 0)
+
+                if (content.Length > 0)
                 {
-                    parts.Add(text.ToString());
+                    parts.Add(content.ToString());
+                }
+
+                var nestedChildren = oe.Element(_ns + "OEChildren");
+                if (nestedChildren != null)
+                {
+                    CollectCellContent(nestedChildren, parts);
+                }
+            }
+        }
+
+        private string FlattenNestedTable(XElement table)
+        {
+            var rows = new List<string>();
+            foreach (var row in table.Elements(_ns + "Row"))
+            {
+                var cells = row.Elements(_ns + "Cell").Select(GetCellContent).Where(content => content.Length > 0);
+                var rowContent = string.Join(" | ", cells);
+                if (rowContent.Length > 0)
+                {
+                    rows.Add(rowContent);
                 }
             }
 
-            return string.Join("<br/>", parts);
+            return string.Join("<br/>", rows);
         }
 
         private string GetPlainText(XElement? oe)
@@ -865,7 +967,7 @@ namespace OneNoteMarkdownExporter.Services
                     var url = match.Value.Replace("\\_", "_").Replace("\\*", "*");
                     var trailing = "";
 
-                    while (url.Length > 0 && IsTrailingUrlPunctuation(url[^1]))
+                    while (url.Length > 0 && IsTrailingUrlPunctuation(url, url[^1]))
                     {
                         trailing = url[^1] + trailing;
                         url = url[..^1];
@@ -885,15 +987,19 @@ namespace OneNoteMarkdownExporter.Services
             return urlStartIndex > 1 && markdown[urlStartIndex - 1] == '(' && markdown[urlStartIndex - 2] == ']';
         }
 
-        private static bool IsTrailingUrlPunctuation(char character)
+        private static bool IsTrailingUrlPunctuation(string url, char character)
         {
+            if (character == ')')
+            {
+                return url.Count(c => c == ')') > url.Count(c => c == '(');
+            }
+
             return character == '.'
                 || character == ','
                 || character == ';'
                 || character == ':'
                 || character == '!'
-                || character == '?'
-                || character == ')';
+                || character == '?';
         }
 
         /// <summary>

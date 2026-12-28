@@ -470,6 +470,26 @@ public class OneNoteXmlToMarkdownConverterTests
     }
 
     [Fact]
+    public void Convert_PlainBareUrlWithBalancedParentheses_KeepsClosingParenthesisInsideAutolink()
+    {
+        var xml = CreatePageXml(@"<one:T><![CDATA[Visit https://en.wikipedia.org/wiki/Foo_(bar) now]]></one:T>");
+
+        var result = _converter.Convert(xml, "", "assets", null, "test");
+
+        result.Should().Contain("Visit <https://en.wikipedia.org/wiki/Foo_(bar)> now");
+    }
+
+    [Fact]
+    public void Convert_PlainBareUrlWrappedInParentheses_LeavesOuterParenthesisOutsideAutolink()
+    {
+        var xml = CreatePageXml(@"<one:T><![CDATA[See (https://example.com/path) here]]></one:T>");
+
+        var result = _converter.Convert(xml, "", "assets", null, "test");
+
+        result.Should().Contain("See (<https://example.com/path>) here");
+    }
+
+    [Fact]
     public void Convert_ExistingAutolink_DoesNotDoubleWrap()
     {
         // OneNote entity-encodes angle brackets typed by the user.
@@ -671,6 +691,118 @@ public class OneNoteXmlToMarkdownConverterTests
             // Assert
             result.Should().Contain("assets/page_image_0001.png");
             File.ReadAllBytes(existingAssetPath).Should().Equal(new byte[] { 1, 2, 3 });
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void Convert_ImageWithSpacesInRelativeAssetsPath_EncodesLinkDestination()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory().FullName;
+        var assetsFolder = Path.Combine(tempRoot, "shared assets");
+        var xml = @"<?xml version=""1.0""?>
+            <one:Page xmlns:one=""http://schemas.microsoft.com/office/onenote/2013/onenote"">
+                <one:Image format=""png""><one:Data>AQID</one:Data></one:Image>
+            </one:Page>";
+
+        try
+        {
+            var result = _converter.Convert(xml, assetsFolder, "../shared assets", null, "page");
+
+            result.Should().Contain("../shared%20assets/page_image_0001.png");
+            File.Exists(Path.Combine(assetsFolder, "page_image_0001.png")).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void Convert_ImageFormats_PreservesVectorAndTiffExtensions()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory().FullName;
+        var assetsFolder = Path.Combine(tempRoot, "assets");
+        var xml = @"<?xml version=""1.0""?>
+            <one:Page xmlns:one=""http://schemas.microsoft.com/office/onenote/2013/onenote"">
+                <one:Image format=""emf""><one:Data>AQID</one:Data></one:Image>
+                <one:Image format=""wmf""><one:Data>AQID</one:Data></one:Image>
+                <one:Image format=""tif""><one:Data>AQID</one:Data></one:Image>
+            </one:Page>";
+
+        try
+        {
+            var result = _converter.Convert(xml, assetsFolder, "assets", null, "page");
+
+            result.Should().Contain("assets/page_image_0001.emf");
+            result.Should().Contain("assets/page_image_0002.wmf");
+            result.Should().Contain("assets/page_image_0003.tif");
+            Directory.GetFiles(assetsFolder).Select(Path.GetFileName).Should().BeEquivalentTo(
+                "page_image_0001.emf", "page_image_0002.wmf", "page_image_0003.tif");
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void Convert_ImageWithoutFormat_DetectsPngFromBytes()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory().FullName;
+        var assetsFolder = Path.Combine(tempRoot, "assets");
+        var pngHeader = Convert.ToBase64String(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        var xml = $@"<?xml version=""1.0""?>
+            <one:Page xmlns:one=""http://schemas.microsoft.com/office/onenote/2013/onenote"">
+                <one:Image><one:Data>{pngHeader}</one:Data></one:Image>
+            </one:Page>";
+
+        try
+        {
+            var result = _converter.Convert(xml, assetsFolder, "assets", null, "page");
+
+            result.Should().Contain("assets/page_image_0001.png");
+            File.Exists(Path.Combine(assetsFolder, "page_image_0001.png")).Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+        }
+    }
+
+    [Fact]
+    public void Convert_TableCellWithImageAndNestedText_PreservesAllCellContent()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory().FullName;
+        var assetsFolder = Path.Combine(tempRoot, "assets");
+        var xml = """
+            <one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote">
+                <one:Outline><one:OEChildren><one:OE><one:Table>
+                    <one:Row>
+                        <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[Header A]]></one:T></one:OE></one:OEChildren></one:Cell>
+                        <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[Header B]]></one:T></one:OE></one:OEChildren></one:Cell>
+                    </one:Row>
+                    <one:Row>
+                        <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[Cell text]]></one:T><one:Image format="png"><one:Data>AQID</one:Data></one:Image></one:OE></one:OEChildren></one:Cell>
+                        <one:Cell><one:OEChildren><one:OE><one:T><![CDATA[Outer]]></one:T><one:OEChildren><one:OE><one:T><![CDATA[Nested]]></one:T></one:OE></one:OEChildren></one:OE></one:OEChildren></one:Cell>
+                    </one:Row>
+                </one:Table></one:OE></one:OEChildren></one:Outline>
+            </one:Page>
+            """;
+
+        try
+        {
+            var result = _converter.Convert(xml, assetsFolder, "assets", null, "page");
+
+            result.Should().Contain("Cell text");
+            result.Should().Contain("Outer");
+            result.Should().Contain("Nested");
+            result.Split('\n').Should().Contain(line =>
+                line.Contains("Cell text") && line.Contains("Nested") && line.Contains("page_image_0001.png"));
+            File.Exists(Path.Combine(assetsFolder, "page_image_0001.png")).Should().BeTrue();
         }
         finally
         {
